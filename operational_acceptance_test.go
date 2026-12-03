@@ -828,9 +828,18 @@ func initOperationalRepository(t *testing.T, repository, name string) {
 
 func configureOperationalGit(t *testing.T, repository, name string) {
 	t.Helper()
+	disableOperationalGitMaintenance(t, repository)
 	runOperationalGit(t, repository, "config", "user.name", name)
 	runOperationalGit(t, repository, "config", "user.email", strings.ToLower(name)+"@hn.invalid")
 	runOperationalGit(t, repository, "config", "credential.helper", "")
+}
+
+func disableOperationalGitMaintenance(t *testing.T, repository string) {
+	t.Helper()
+	// Byte-for-byte refusal/read checks need a quiescent fixture. Fetch and
+	// commit must not leave an independent background repack racing snapshots.
+	runOperationalGit(t, repository, "config", "maintenance.auto", "false")
+	runOperationalGit(t, repository, "config", "gc.auto", "0")
 }
 
 func readOperationalIdentity(t *testing.T, binary, repository string) operationalIdentity {

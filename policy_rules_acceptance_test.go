@@ -41,6 +41,7 @@ func newPolicyPublicFixture(t *testing.T, binary string, protect, automatic, pip
 	runOperationalGit(t, seed, "commit", "--allow-empty", "-q", "-m", "seed")
 	f := &policyPublicFixture{cli: map[string]interoperabilityCLI{}, actors: map[string]operationalIdentity{}, remote: filepath.Join(t.TempDir(), "project.git")}
 	runOperationalGit(t, "", "clone", "--bare", "-q", seed, f.remote)
+	disableOperationalGitMaintenance(t, f.remote)
 	for _, role := range []string{"owner", "author", "reviewer", "guardian"} {
 		repo := filepath.Join(t.TempDir(), role)
 		runOperationalGit(t, "", "clone", "--no-local", "-q", f.remote, repo)
