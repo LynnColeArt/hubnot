@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type trustIDFixture struct {
@@ -532,5 +534,50 @@ func TestMaintenanceRepairOnlyCannotMergeCode(t *testing.T) {
 	}
 	if n := len(mergeEventsForProposal(events, fixture.proposal.ID)); n != 1 {
 		t.Fatal("duplicate merge records", n)
+	}
+}
+
+func TestMaintenanceReadChecksPreserveIndex(t *testing.T) {
+	for _, action := range []string{"inspect", "merge"} {
+		t.Run(action, func(t *testing.T) {
+			fixture := setupMergeRepairFixture(t)
+			index := filepath.Join(fixture.root, ".git", "index")
+			before, err := os.ReadFile(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy := filepath.Join(fixture.root, ".hn", "policy.json")
+			st, err := os.Stat(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := st.ModTime().Add(2 * time.Second)
+			if err = os.Chtimes(policy, changed, changed); err != nil {
+				t.Fatal(err)
+			}
+			branch := mustGitText(t, "branch", "--show-current")
+			head := mustGitText(t, "rev-parse", "HEAD")
+			args := []string{fixture.proposal.ID, "--action=" + action, "--branch=" + branch, "--json"}
+			if action == "merge" {
+				args = append(args, "--actor="+fixture.maintainer.Actor, "--commit="+fixture.proposal.Event.Head)
+			}
+			_, err = maintainProposal(args)
+			if action == "inspect" && err != nil {
+				t.Fatal(err)
+			}
+			if action == "merge" && err == nil {
+				t.Fatal("changed target confirmation accepted")
+			}
+			after, err := os.ReadFile(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("read/refused merge refreshed the index")
+			}
+			if got := mustGitText(t, "rev-parse", "HEAD"); got != head {
+				t.Fatal("read/refusal advanced code")
+			}
+		})
 	}
 }

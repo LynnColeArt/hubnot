@@ -1147,7 +1147,7 @@ func operationalTestEnvironment(home string) []string {
 }
 
 func operationalTestEnvironmentWith(home string, overrides map[string]string) []string {
-	blocked := []string{"HOME=", "GIT_CONFIG_GLOBAL=", "GIT_ASKPASS=", "SSH_ASKPASS=", "GH_TOKEN=", "GITHUB_TOKEN=", "HN_", "SPEC_KITTY_"}
+	blocked := []string{"HOME=", "XDG_CONFIG_HOME=", "GIT_CONFIG_GLOBAL=", "GIT_ASKPASS=", "SSH_ASKPASS=", "GH_TOKEN=", "GITHUB_TOKEN=", "HN_", "SPEC_KITTY_"}
 	keys := make([]string, 0, len(overrides))
 	for key := range overrides {
 		keys = append(keys, key)
@@ -1173,6 +1173,16 @@ func operationalTestEnvironmentWith(home string, overrides map[string]string) []
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=",
 	)
+	// HOME alone does not isolate Linux configuration when the parent exports
+	// XDG_CONFIG_HOME. Keep independent fixtures out of each other's registries,
+	// while honoring callers that deliberately select an explicit config root.
+	if _, explicit := overrides["XDG_CONFIG_HOME"]; !explicit {
+		config := ""
+		if home != "" {
+			config = filepath.Join(home, ".config")
+		}
+		environment = append(environment, "XDG_CONFIG_HOME="+config)
+	}
 	for _, key := range keys {
 		environment = append(environment, key+"="+overrides[key])
 	}

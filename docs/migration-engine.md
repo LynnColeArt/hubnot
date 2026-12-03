@@ -132,6 +132,17 @@ all intended refs are present; otherwise it reports manual recovery. Archive
 reconciliation similarly verifies the exact saved snapshot. Successful resume
 needs the saved session and destination, not the original source/provider.
 
+For a combined pull-request/provider and Git capture, the local destination
+also preserves the complete original archive privately under its plan digest in
+`hn/migration-originals`. The smaller metadata-only archive remains the one
+published through Git and listed as an imported project, so portable clones do
+not acquire a duplicate Git bundle or duplicate catalog entry. Exact plan-digest
+inspection can read the original captured bundle and native refs offline.
+Reconciliation requires both the exact promoted refs and the complete original
+archive when that original differs from the portable metadata. Missing or corrupt
+original evidence is not treated as completed preservation.
+
+
 ## Shared provider and Git composition
 
 `ComposeMigrationSources(primary, additional...)` joins a provider communication

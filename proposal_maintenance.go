@@ -198,7 +198,7 @@ func inspectProposalMergeTarget(proposal *StoredEvent, evaluation *ProposalEvalu
 		return target, "The checked-out target commit is unavailable."
 	}
 	target = proposalMaintenanceTarget{Branch: branch, Commit: commit}
-	status, err := gitText("status", "--porcelain", "--untracked-files=normal")
+	status, err := gitText("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil || strings.TrimSpace(status) != "" {
 		return target, "The target checkout must be clean before merging."
 	}

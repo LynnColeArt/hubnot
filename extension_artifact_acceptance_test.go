@@ -1940,3 +1940,31 @@ func TestExtensionArtifactReplayIntentFieldsRawCLI(t *testing.T) {
 	f.request("artifact.mutate", extensionArtifactMutationParams(f, "record.open", nil, []string{}, schemaChanged, "fresh-schema-key"), "")
 	f.request("artifact.mutate", extensionArtifactMutationParams(f, "record.revise", opening, []string{next}, revised, "fresh-parent-key"), "")
 }
+
+func TestExtensionArtifactFixturesIsolateAmbientConfiguration(t *testing.T) {
+	// Build before selecting the ambient config: the Go toolchain may write
+	// its own telemetry/config there independently of Hubnot fixture behavior.
+	binary := extensionTestBinary(t)
+	t.Setenv("HN_WP18_BINARY", binary)
+	shared := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", shared)
+	marker := filepath.Join(shared, "owner-marker")
+	if err := os.WriteFile(marker, []byte("untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := extensionArtifactCLI(t, "artifact:example.test/note=read")
+	second := extensionArtifactCLI(t, "artifact:example.test/note=read")
+	if first.home == second.home {
+		t.Fatal("fixtures share HOME")
+	}
+	entries, err := os.ReadDir(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "owner-marker" {
+		t.Fatal("fixture mutated ambient configuration", entries)
+	}
+	if raw, err := os.ReadFile(marker); err != nil || string(raw) != "untouched" {
+		t.Fatal("ambient marker changed", err)
+	}
+}

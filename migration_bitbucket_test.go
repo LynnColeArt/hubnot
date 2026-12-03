@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -432,6 +433,16 @@ func TestBitbucketSelectedAttachmentsStayBoundedAndOnOrigin(t *testing.T) {
 }
 
 func TestBitbucketSharedGitAndOfflineNativePreservation(t *testing.T) {
+	bitbucketSharedGitOfflinePreservation(t, false, false)
+}
+func TestBitbucketSharedGitAndOfflineNativePreservationLostAck(t *testing.T) {
+	bitbucketSharedGitOfflinePreservation(t, true, false)
+}
+func TestBitbucketSharedGitAndOfflineNativePreservationMissingOriginal(t *testing.T) {
+	bitbucketSharedGitOfflinePreservation(t, true, true)
+}
+func bitbucketSharedGitOfflinePreservation(t *testing.T, lostAck, missingOriginal bool) {
+	t.Helper()
 	root := inReplicationTestRepository(t)
 	srv, _ := bbFixture(t, 200, false)
 	defer srv.Close()
@@ -479,6 +490,38 @@ func TestBitbucketSharedGitAndOfflineNativePreservation(t *testing.T) {
 		t.Fatal("credential leaked to plan")
 	}
 	srv.Close() // All following work uses verified local bytes with provider absent.
+	if lostAck {
+		if e = ApplyMigration(ctx, session, migrationLostAckDestination{d}, ""); e == nil {
+			t.Fatal("expected lost acknowledgement")
+		}
+	}
+	if missingOriginal {
+		path, e := migrationOriginalArchivePath(dest, session.Plan.SnapshotDigest, false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		original, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Remove(path); e != nil {
+			t.Fatal(e)
+		}
+		before, e := projectGit(ctx, dest, nil, 1<<20, "for-each-ref", "--format=%(refname) %(objectname)")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = ApplyMigration(ctx, session, d, ""); e == nil {
+			t.Fatal("metadata-only preservation reconciled as complete")
+		}
+		after, e := projectGit(ctx, dest, nil, 1<<20, "for-each-ref", "--format=%(refname) %(objectname)")
+		if e != nil || !bytes.Equal(before, after) {
+			t.Fatal("uncertain original replayed Git promotion", e)
+		}
+		if e = os.WriteFile(path, original, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
 	if e = ApplyMigration(ctx, session, d, ""); e != nil {
 		t.Fatal(e)
 	}

@@ -58,6 +58,26 @@ type extensionCLIResult struct {
 
 func extensionTestConfigDir(t *testing.T, home string) string {
 	t.Helper()
+	// Resolve the real OS path without leaving the test driver inside a child
+	// fixture's HOME. Later source builds must not populate its protected cache.
+	oldHome, hadHome := os.LookupEnv("HOME")
+	oldConfig, hadConfig := os.LookupEnv("XDG_CONFIG_HOME")
+	defer func() {
+		for _, saved := range []struct {
+			key, value string
+			present    bool
+		}{{"HOME", oldHome, hadHome}, {"XDG_CONFIG_HOME", oldConfig, hadConfig}} {
+			var err error
+			if saved.present {
+				err = os.Setenv(saved.key, saved.value)
+			} else {
+				err = os.Unsetenv(saved.key)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	config, err := os.UserConfigDir()
@@ -65,6 +85,19 @@ func extensionTestConfigDir(t *testing.T, home string) string {
 		t.Fatal(err)
 	}
 	return config
+}
+
+func TestExtensionConfigPathDoesNotLeakEnvironment(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, "parent-config")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	if resolved := extensionTestConfigDir(t, t.TempDir()); resolved == "" {
+		t.Fatal("empty fixture configuration path")
+	}
+	if os.Getenv("HOME") != home || os.Getenv("XDG_CONFIG_HOME") != config {
+		t.Fatal("configuration lookup leaked child environment into test driver")
+	}
 }
 
 func TestExtensionRegistrationCLI(t *testing.T) {

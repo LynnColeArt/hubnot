@@ -198,7 +198,21 @@ func policyPublicNoWrite(t *testing.T, cli interoperabilityCLI, failure bool, ar
 	before := policyPublicSnapshot(t, cli.repo)
 	output := cli.call(t, failure, args...)
 	if after := policyPublicSnapshot(t, cli.repo); !reflect.DeepEqual(before, after) {
-		t.Fatalf("read-only/refused command %v changed repository files", args)
+		changed := []string{}
+		keys := map[string]bool{}
+		for key := range before {
+			keys[key] = true
+		}
+		for key := range after {
+			keys[key] = true
+		}
+		for key := range keys {
+			if before[key] != after[key] {
+				changed = append(changed, key)
+			}
+		}
+		sort.Strings(changed)
+		t.Fatalf("read-only/refused command %v changed repository files: %v", args, changed)
 	}
 	return output
 }

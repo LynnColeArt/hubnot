@@ -151,6 +151,19 @@ func (d LocalMigrationDestination) Apply(ctx context.Context, in migration.Inten
 		}
 		digest = migration.Digest(raw)
 	}
+	// Portable PR metadata deliberately omits the transport Git bundle. Preserve
+	// the complete captured snapshot privately under the plan's original digest
+	// as well, so offline inspection can recover every selected byte and ref.
+	// This must precede ref promotion; metadata alone is not complete preservation.
+	if portable && digest != w.SnapshotDigest {
+		original, err := migrationOriginalArchivePath(dir, w.SnapshotDigest, true)
+		if err != nil {
+			return migration.Receipt{}, err
+		}
+		if err = migrationPublishArchive(ctx, original, s, migrationContextBlobs{ac}, limits); err != nil {
+			return migration.Receipt{}, err
+		}
+	}
 	var path string
 	if portable {
 		temp, err := safepath.MkdirTemp("hn-pr-metadata-")
@@ -217,6 +230,13 @@ func (d LocalMigrationDestination) Reconcile(ctx context.Context, in migration.I
 		return migration.Reconciliation{Status: "no_proof", Reason: "saved archive is absent or does not verify"}, nil
 	}
 	a.Close()
+	if portable && digest != w.SnapshotDigest {
+		original, err := ReadLocalMigration(ctx, dir, w.SnapshotDigest, limits)
+		if err != nil {
+			return migration.Reconciliation{Status: "no_proof", Reason: "complete original snapshot is absent or does not verify"}, nil
+		}
+		original.Close()
+	}
 	r := migrationReceipt(in, ac, migration.Locator{Kind: "local", Repository: d.Repository}, digest, digest)
 	return migration.Reconciliation{Status: "exact", Receipt: &r, Reason: "exact refs and verified immutable project archive"}, nil
 }
@@ -249,10 +269,20 @@ func (b migrationContextBlobs) Open(ctx context.Context, d string) (io.ReadClose
 	return r, e
 }
 func migrationLocalArchivePath(dir, digest string, create bool) (string, error) {
+	return migrationArchiveStorePath(dir, digest, "imports", create)
+}
+
+// Original captures support exact plan-digest reads without appearing as a
+// second imported project beside their portable communication metadata.
+func migrationOriginalArchivePath(dir, digest string, create bool) (string, error) {
+	return migrationArchiveStorePath(dir, digest, "migration-originals", create)
+}
+
+func migrationArchiveStorePath(dir, digest, store string, create bool) (string, error) {
 	if !migration.ValidDigest(digest) {
 		return "", fmt.Errorf("invalid snapshot digest")
 	}
-	for _, part := range []string{"hn", "imports"} {
+	for _, part := range []string{"hn", store} {
 		dir = filepath.Join(dir, part)
 		st, e := os.Lstat(dir)
 		if os.IsNotExist(e) && create {
@@ -326,13 +356,20 @@ func migrationReadArchivePath(ctx context.Context, path string, l migration.Limi
 	return migration.ReadArchive(ctx, f, l)
 }
 func ReadLocalMigration(ctx context.Context, gitDir, digest string, l migration.Limits) (*migration.Archive, error) {
-	p, e := migrationLocalArchivePath(gitDir, digest, false)
-	if e != nil && !os.IsNotExist(e) {
-		return nil, e
-	}
 	var a *migration.Archive
-	if e == nil {
-		a, e = migrationReadArchivePath(ctx, p, l)
+	var e error
+	for _, path := range []func(string, string, bool) (string, error){migrationLocalArchivePath, migrationOriginalArchivePath} {
+		var p string
+		p, e = path(gitDir, digest, false)
+		if e == nil {
+			a, e = migrationReadArchivePath(ctx, p, l)
+		}
+		if e == nil {
+			break
+		}
+		if !os.IsNotExist(e) {
+			return nil, e
+		}
 	}
 	if os.IsNotExist(e) {
 		a, e = readMigrationGitArchive(ctx, gitDir, digest, l)

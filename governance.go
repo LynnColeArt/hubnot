@@ -219,7 +219,7 @@ func mergeProposal(args []string, guard *proposalMergeGuard) error {
 	if err != nil {
 		return fmt.Errorf("merge requires a checked-out target branch")
 	}
-	worktree, err := gitText("status", "--porcelain", "--untracked-files=normal")
+	worktree, err := gitText("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return err
 	}
@@ -358,7 +358,7 @@ func mergeProposal(args []string, guard *proposalMergeGuard) error {
 	if err := guardTargetMergePolicy(finalHead, evaluation); err != nil {
 		return err
 	}
-	finalWorktree, err := gitText("status", "--porcelain", "--untracked-files=normal")
+	finalWorktree, err := gitText("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return err
 	}
