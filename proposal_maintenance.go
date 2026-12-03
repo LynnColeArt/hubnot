@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"flag"
+	"strings"
+)
 
 const mergeRepairBlocker = "The proposal code is already present. Retry the original merge confirmation to recover its record."
 
@@ -20,11 +23,20 @@ func maintainProposal(args []string) (any, error) {
 	actor := flags.String("actor", "", "")
 	branch := flags.String("branch", "", "")
 	commit := flags.String("commit", "", "")
+	repairCommit := flags.String("repair-commit", "", "existing merge commit; forbid code merge")
 	flags.Bool("json", false, "")
-	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 ||
+	parseErr := flags.Parse(args[1:])
+	repairOnly := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "repair-commit" {
+			repairOnly = true
+		}
+	})
+	if parseErr != nil || flags.NArg() != 0 ||
 		(*action != "inspect" && *action != "accept" && *action != "reject" && *action != "merge") ||
 		(*action != "inspect" && !validActorID(*actor)) ||
-		(*action == "merge" && (*branch == "" || !validGitOID(*commit))) {
+		(*action == "merge" && (*branch == "" || !validGitOID(*commit))) ||
+		(repairOnly && (*action != "merge" || !validGitOID(*repairCommit))) {
 		return nil, consumerFailure("invalid_input", "Provide the action, signer and confirmed merge target.")
 	}
 	*reason = strings.TrimSpace(*reason)
@@ -82,6 +94,7 @@ func maintainProposal(args []string) (any, error) {
 		return map[string]any{
 			"actor": signer, "maintainer": maintainer, "target": target, "merge_blocker": blocker,
 			"reject": maintainer && terminal,
+			"repair": maintainer && terminal && evaluation.Ready && evaluation.Accepted && len(evaluation.BlockingReviewThreads) == 0 && blocker == mergeRepairBlocker,
 			"accept": maintainer && terminal && evaluation.Ready && !alreadyAccepted && !evaluation.Accepted,
 			"merge": maintainer && terminal && evaluation.Ready && evaluation.Accepted &&
 				len(evaluation.BlockingReviewThreads) == 0 && blocker == "",
@@ -128,7 +141,7 @@ func maintainProposal(args []string) (any, error) {
 				break
 			}
 			contained, missing, ancestryErr := exactCommitAncestor(merged.Event.Commit, tip)
-			if err == nil && parent == target.Commit && ancestryErr == nil && missing == "" && contained {
+			if err == nil && parent == target.Commit && ancestryErr == nil && missing == "" && contained && (*repairCommit == "" || merged.Event.Commit == *repairCommit) {
 				return maintenanceMergeReceipt(&merged), nil
 			}
 		}
@@ -147,6 +160,9 @@ func maintainProposal(args []string) (any, error) {
 	guard := &proposalMergeGuard{
 		ExpectedActor: signer,
 		Check: func(_ *StoredEvent, _ *ProposalEvaluation, branch, commit string) error {
+			if *repairCommit != "" {
+				return consumerFailure("stale_revision", "Repair-only confirmation cannot perform a code merge.")
+			}
 			if branch != target.Branch || commit != target.Commit {
 				return consumerFailure("stale_revision", "The confirmed merge target changed.")
 			}
@@ -154,7 +170,7 @@ func maintainProposal(args []string) (any, error) {
 		},
 		RepairCheck: func(branch, merged string) error {
 			parent, err := resolveCommit(merged + "^1")
-			if err != nil || branch != target.Branch || parent != target.Commit {
+			if err != nil || branch != target.Branch || parent != target.Commit || (*repairCommit != "" && merged != *repairCommit) {
 				return consumerFailure("stale_revision", "The recorded merge does not match the confirmed target.")
 			}
 			return nil

@@ -484,3 +484,53 @@ func TestMergeRetryMaintenanceRepairsOnlyConfirmedTarget(t *testing.T) {
 		t.Fatalf("expected one merge event, got %d", count)
 	}
 }
+
+func TestMaintenanceRepairOnlyCannotMergeCode(t *testing.T) {
+	fixture := setupMergeRepairFixture(t)
+	branch := mustGitText(t, "branch", "--show-current")
+	base := mustGitText(t, "rev-parse", "HEAD")
+	run := func(merged string) (any, error) {
+		return maintainProposal([]string{fixture.proposal.ID, "--action=merge", "--actor=" + fixture.maintainer.Actor, "--branch=" + branch, "--commit=" + base, "--repair-commit=" + merged, "--json"})
+	}
+	if _, err := run(base); err == nil {
+		t.Fatal("repair-only performed code merge")
+	}
+	if _, err := maintainProposal([]string{fixture.proposal.ID, "--action=merge", "--actor=" + fixture.maintainer.Actor, "--branch=" + branch, "--commit=" + base, "--repair-commit=", "--json"}); err == nil {
+		t.Fatal("empty repair-only binding performed code merge")
+	}
+
+	if got := mustGitText(t, "rev-parse", "HEAD"); got != base {
+		t.Fatal("repair-only advanced code", got)
+	}
+	merged := crashAfterCodeMerge(t, fixture)
+	view, err := maintainProposal([]string{fixture.proposal.ID, "--action=inspect", "--branch=" + branch, "--json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.(map[string]any)["repair"] != true {
+		t.Fatal("repair eligibility missing", view)
+	}
+	if _, err := run(base); err == nil {
+		t.Fatal("repair accepted wrong merge identity")
+	}
+	out, err := captureTestOutput(t, func() error { _, err := run(merged); return err })
+	if err != nil || !strings.Contains(out, merged) {
+		t.Fatal(out, err)
+	}
+	if got := mustGitText(t, "rev-parse", "HEAD"); got != merged {
+		t.Fatal("repair advanced code", got)
+	}
+	if _, err := run(base); err == nil {
+		t.Fatal("existing receipt ignored exact repair commit")
+	}
+	if _, err := run(merged); err != nil {
+		t.Fatal("lost repair acknowledgement", err)
+	}
+	events, err := collectEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(mergeEventsForProposal(events, fixture.proposal.ID)); n != 1 {
+		t.Fatal("duplicate merge records", n)
+	}
+}
