@@ -1,0 +1,8 @@
+# One unchanged long-running corpus per shard. All other discovered roots are
+# distributed evenly; this is a balancing manifest, not a test selection list.
+TestExtensionPackageArtifactLimits
+TestExtensionPackageLifecycleLimits
+TestExtensionPackageInheritedPublicCountLimits
+TestExtensionChangesRawEntryCapacity
+TestExtensionChangesRawCanonicalCapacity
+TestExtensionChangesRealTenMinuteExpiry

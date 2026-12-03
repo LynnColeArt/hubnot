@@ -168,8 +168,10 @@ are not required for the following build and test commands.
 
 ```sh
 go build -trimpath -o hn .
-# Bounded development feedback; the full suite remains an explicit deep check.
+# Bounded development feedback.
 ./.hn/actions/ci fast
+# Complete uncached suite, including real expiry and unchanged stress corpora.
+./.hn/actions/ci full
 
 # Omit GitHub only, or every network adapter. Native commands remain available.
 go build -trimpath -tags nogithub -o hn-local .
@@ -229,9 +231,13 @@ go build ./...
 git diff --check
 ```
 
-These scoped source checks are not exhaustive release qualification. The prior
-monolithic 20-minute race invocation exhausted its aggregate timer and remains
-incomplete. Unchanged capacity/stress/deadline/real-clock corpora stay explicit
+These scoped source checks are not exhaustive release qualification. Use
+`./.hn/actions/ci full` for the complete ordinary Go suite, or `full-race` to
+instrument every shard. The runner verifies complete test discovery and gives
+six disjoint root groups separate 45-minute timers. It also runs every other Go
+package. The genuine ten-minute expiry test and original stress sizes remain.
+The prior monolithic 20-minute race invocation exhausted its aggregate timer and
+remains incomplete; a default ten-minute `go test ./...` timer is also too short. Unchanged capacity/stress/deadline/real-clock corpora stay explicit
 native release prerequisites ([#38](https://github.com/LynnColeArt/hubnot/issues/38));
 see [CI tiers and exact commands](docs/project-ci.md). Source compilation does
 not certify downloaded release bytes or Mac runtime behavior.

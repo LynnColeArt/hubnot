@@ -15,6 +15,67 @@ go version
 git --version
 
 case "${1-}" in
+  full|full-race)
+    # Discover every ordinary test/example/fuzz seed root. Keep the unchanged
+    # long-running corpora in separate processes so their timers do not add up.
+    # No -short, skips, shortened lifetimes or reduced fixture sizes are used.
+    selected=${2-}
+    case "$selected" in ''|1|2|3|4|5|6) ;; *) echo 'Full-suite shard must be 1..6' >&2; exit 2;; esac
+    test "$#" -le 2 || { echo 'usage: .hn/actions/ci full|full-race [1..6]' >&2; exit 2; }
+    race=
+    test "$1" != full-race || race=-race
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/hn-full.XXXXXX")
+    trap 'rm -r "$scratch"' 0
+    go test -list '^(Test|Example|Fuzz)' . > "$scratch/discovered"
+    awk '/^(Test|Example|Fuzz)/' "$scratch/discovered" |
+      LC_ALL=C sort > "$scratch/expected"
+    test -s "$scratch/expected"
+    while IFS= read -r name; do
+      case "$name" in *[!A-Za-z0-9_]*|'') echo "Unsupported test identifier: $name" >&2; exit 2;; esac
+    done < "$scratch/expected"
+    sed '/^#/d; /^[[:space:]]*$/d' ci/full-slow-tests.txt > "$scratch/slow"
+    test "$(wc -l < "$scratch/slow" | tr -d ' ')" = 6
+    shard=1
+    while IFS= read -r name; do
+      case "$name" in Test*[!A-Za-z0-9_]*|*[!A-Za-z0-9_]*|'') echo "Invalid slow test: $name" >&2; exit 2;; esac
+      grep -Fx "$name" "$scratch/expected" > "$scratch/shard-$shard"
+      shard=$((shard + 1))
+    done < "$scratch/slow"
+    awk 'NR == FNR { slow[$0] = 1; next } !($0 in slow)' \
+      "$scratch/slow" "$scratch/expected" > "$scratch/ordinary"
+    for shard in 1 2 3 4 5 6; do
+      awk -v shard="$shard" '(NR - 1) % 6 + 1 == shard' "$scratch/ordinary" >> "$scratch/shard-$shard"
+      LC_ALL=C sort "$scratch/shard-$shard" > "$scratch/sorted-$shard"
+      names=$(paste -sd '|' "$scratch/sorted-$shard")
+      go test -list "^($names)$" . > "$scratch/discovered-$shard"
+      awk '/^(Test|Example|Fuzz)/' "$scratch/discovered-$shard" |
+        LC_ALL=C sort > "$scratch/actual-$shard"
+      diff -u "$scratch/sorted-$shard" "$scratch/actual-$shard"
+    done
+    cat "$scratch/actual-1" "$scratch/actual-2" "$scratch/actual-3" \
+      "$scratch/actual-4" "$scratch/actual-5" "$scratch/actual-6" |
+      LC_ALL=C sort > "$scratch/actual"
+    diff -u "$scratch/expected" "$scratch/actual"
+    printf 'Full-suite inventory: %s root tests/examples/fuzz seeds; 6 disjoint shards.\n' "$(wc -l < "$scratch/expected" | tr -d ' ')"
+    # Other packages run exactly once, with shard 1. Package discovery retains
+    # new examples/internal/command packages automatically.
+    if test -z "$selected" || test "$selected" = 1; then
+      root=$(go list .)
+      go list ./... > "$scratch/all-packages"
+      awk -v root="$root" '$0 != root' "$scratch/all-packages" > "$scratch/packages"
+      if test -s "$scratch/packages"; then
+        set -- $(cat "$scratch/packages")
+        go test $race -count=1 -timeout=45m "$@"
+      fi
+    fi
+    for shard in 1 2 3 4 5 6; do
+      if test -n "$selected" && test "$selected" != "$shard"; then continue; fi
+      names=$(paste -sd '|' "$scratch/sorted-$shard")
+      printf 'Full-suite root shard %s/6 (%s roots):\n' "$shard" "$(wc -l < "$scratch/sorted-$shard" | tr -d ' ')"
+      cat "$scratch/sorted-$shard"
+      go test $race -count=1 -timeout=45m -v -run "^($names)$" .
+    done
+    ;;
   fast)
     names=$(sed '/^#/d; /^[[:space:]]*$/d' ci/fast-tests.txt)
     for name in $names; do
@@ -105,5 +166,5 @@ TestConsumerPublicJourney'
     esac
     go test -race -count=1 -timeout="$budget" -run "^($test_name)$" .
     ;;
-  *) echo 'usage: .hn/actions/ci fast|migration|integration|stress-counts|stress-artifacts|stress-lifecycle|stress-observation|soak-expiry' >&2; exit 2;;
+  *) echo 'usage: .hn/actions/ci fast|migration|integration|stress-counts|stress-artifacts|stress-lifecycle|stress-observation|soak-expiry|full|full-race [1..6]' >&2; exit 2;;
 esac

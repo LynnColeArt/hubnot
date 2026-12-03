@@ -13,6 +13,7 @@ Ordinary users do not enable a runner, install Go, or configure any of this.
 | Package smoke | GitHub PR install/runtime; explicit full-platform smoke or native Mac certification | PRs check both native variants within 2 minutes. Explicit extension qualification adds 5 focused journeys per variant with 3-minute invocation caps and a 15-minute native job cap. |
 | Integration | Explicit native `integration` pipeline | 10-minute step cap. Full native collaboration, artifact recovery, three supplied reference-consumer journeys and the native consumer CLI contract in actual default/native-only executables. Original eight roots plus eleven bounded consumer roots; source-assisted binaries, unchanged eight-minute race-package cap. |
 | Stress | Explicit native `stress` pipeline | Separate bounded steps for large record/ref/byte limits, lifecycle faults and observation capacity. Run when these mechanisms change, or during a deliberate deep audit. |
+| Complete source suite | Explicit `full` / `full-race` action; full-source GitHub workflow | Every discovered root test, example and fuzz seed in six disjoint groups, with one unchanged long corpus per group and a 45-minute test-process budget. Every other Go package runs with group 1. Hosted Linux groups run independently with 55-minute job caps; all six are required. |
 | Real-clock soak | Explicit native `soak` pipeline | The unchanged ten-minute expiry test, separately requested. |
 
 The full 206-journey registry, 100000/+1 boundaries, race assertions and real
@@ -119,8 +120,37 @@ Authorized deferred audits and explicit finding follow-up remain available via
 ./.hn/actions/ci stress-lifecycle
 ./.hn/actions/ci stress-observation
 ./.hn/actions/ci soak-expiry
+./.hn/actions/ci full
+# Optional: instrument the entire suite.
+./.hn/actions/ci full-race
 ```
 
 The fast manifest fails if a selected test disappears. The heavier commands
-remain explicit and retain their original fixture sizes; `go test ./...` is
-still a full local suite, not the fast feedback command.
+remain explicit and retain their original fixture sizes. A plain `go test ./...`
+still selects the full ordinary suite, but its default ten-minute process timer
+cannot encompass a genuine ten-minute expiry test plus the other tests.
+
+`full` discovers the current root package with `go test -list` and checks that
+the six actual anchored selections form exactly its complete inventory, with no
+duplicate or missing roots. `ci/full-slow-tests.txt` balances six long corpora;
+it is not an allowlist. A renamed slow root, failed discovery, malformed name or
+coverage mismatch fails before execution. Every remaining discovered root is
+distributed automatically. New non-root packages are discovered with
+`go list ./...`, not a fixed directory list. Subtests and fuzz seed corpora run
+normally. Existing explicit helper/asset opt-ins keep their original conditions;
+a source-suite pass does not certify an unavailable release package or another
+operating system.
+
+Without a shard argument, all six root groups run sequentially after the other
+packages, preserving process-local test isolation and bounded memory use. For
+independent CI workers, `./.hn/actions/ci full 1` through `full 6` collectively
+execute that same inventory; group 1 also runs all other packages. The
+`Full source suite` workflow always schedules all six, with cancellation on a
+failed sibling disabled. Manual dispatch can enable race instrumentation.
+The full action uses `-count=1` and no `-short` or `-skip`. Production deadlines,
+fixture sizes, assertions and real clock waits are unchanged.
+
+Each 45-minute cap applies to one root group (or a non-root package), not to the
+whole sequential action. Historical source race qualification took about 72
+minutes in aggregate. A failure still fails the action; adding a suitable
+aggregate budget does not waive any functional or integrity error.
