@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +68,7 @@ func auditAuthorityPath(create bool) (string, error) {
 		}
 		info, err := os.Lstat(directory)
 		if errors.Is(err, os.ErrNotExist) && create {
-			if err = os.Mkdir(directory, 0700); err != nil {
+			if err = hostfs.Mkdir(directory, 0700); err != nil {
 				return "", err
 			}
 			info, err = os.Lstat(directory)
@@ -75,7 +76,7 @@ func auditAuthorityPath(create bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !hostfs.PrivatePath(directory, 0) {
 			return "", fmt.Errorf("unsafe private audit directory %s", directory)
 		}
 	}
@@ -117,7 +118,7 @@ func AuditAuthoritySet(ref, expect string) (*AuditAuthority, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(path+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	lock, err := hostfs.OpenFile(path+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("lock audit authority: %w", err)
 	}

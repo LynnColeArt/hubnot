@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"os/exec"
@@ -366,7 +367,7 @@ func inspectAudits(o auditOptions) (any, error) {
 // Git releases the ref lock when stdin closes, including client death. Disable
 // repository hooks explicitly: taking this local guard must not execute code.
 func lockAuditRequestOperation(actor, operation string) (func(), error) {
-	directory, err := os.MkdirTemp("", "hn-audit-lock-")
+	directory, err := hostfs.MkdirTemp("", "hn-audit-lock-")
 	if err != nil {
 		return nil, err
 	}

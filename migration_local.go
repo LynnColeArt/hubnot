@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -286,7 +287,7 @@ func migrationArchiveStorePath(dir, digest, store string, create bool) (string, 
 		dir = filepath.Join(dir, part)
 		st, e := os.Lstat(dir)
 		if os.IsNotExist(e) && create {
-			e = os.Mkdir(dir, 0700)
+			e = hostfs.Mkdir(dir, 0700)
 			if e != nil {
 				return "", e
 			}
@@ -295,7 +296,7 @@ func migrationArchiveStorePath(dir, digest, store string, create bool) (string, 
 		if e != nil {
 			return "", e
 		}
-		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0077 != 0 {
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || !hostfs.PrivatePath(dir, 0) {
 			return "", fmt.Errorf("unsafe local import store")
 		}
 	}
@@ -324,7 +325,7 @@ func migrationPublishArchive(ctx context.Context, path string, s migration.Snaps
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	f, e := os.CreateTemp(filepath.Dir(path), ".hn-migration-")
+	f, e := hostfs.CreateTemp(filepath.Dir(path), ".hn-migration-")
 	if e != nil {
 		return e
 	}
@@ -345,7 +346,7 @@ func migrationReadArchivePath(ctx context.Context, path string, l migration.Limi
 	if e != nil {
 		return nil, e
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+	if !st.Mode().IsRegular() || !hostfs.PrivatePath(path, 0) {
 		return nil, fmt.Errorf("unsafe archive file")
 	}
 	f, e := os.Open(path)
@@ -498,7 +499,7 @@ func (s ImportedMigrationSource) Snapshot(ctx context.Context, _ migration.Selec
 			b.Close()
 		}
 	}()
-	if e = os.Mkdir(filepath.Join(root, "blobs"), 0700); e != nil {
+	if e = hostfs.Mkdir(filepath.Join(root, "blobs"), 0700); e != nil {
 		return result, nil, e
 	}
 	identity, _ := json.Marshal(selected)
@@ -544,7 +545,7 @@ func (s ImportedMigrationSource) Snapshot(ctx context.Context, _ migration.Selec
 				if e != nil {
 					return e
 				}
-				f, e := os.OpenFile(filepath.Join(root, "blobs", blob.Digest[7:]), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+				f, e := hostfs.OpenFile(filepath.Join(root, "blobs", blob.Digest[7:]), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 				if e != nil {
 					r.Close()
 					return e

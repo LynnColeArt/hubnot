@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -364,7 +365,7 @@ func forgeAcquireLock() (func(), error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, "transfer.lock")
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := hostfs.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, errors.New("forge transfer lock unavailable; if stale, verify no local transfer is running before removing hn/forge/transfer.lock in the Git directory")
 	}

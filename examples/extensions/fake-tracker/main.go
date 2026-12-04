@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"math"
 	"net"
@@ -884,7 +885,7 @@ func serve(args []string) error {
 
 // Publish only a complete, successfully closed raw URL at the final path.
 func publishReady(path string, raw []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".ready-*")
+	file, err := hostfs.CreateTemp(filepath.Dir(path), ".ready-*")
 	if err != nil {
 		return err
 	}

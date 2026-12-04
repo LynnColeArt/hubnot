@@ -241,7 +241,11 @@ interruption journeys are tracked separately in this beta mission.
 ### Atomic fact publication
 
 `hn sync` publishes its exact actor, proposal-code and memory ref snapshots in
-one `git push --atomic` transaction. A refused update leaves the advertisement
+one `git push --atomic` transaction. Private temporary refs under
+`refs/hn/publication-snapshots/` keep pinned source snapshots out of oversized
+command lines, including Windows' limit. Only the three public fact namespaces
+are pushed. Temporary refs are removed on ordinary completion/refusal; a hard
+process crash can leave non-authoritative local snapshot refs for later inspection. A refused update leaves the advertisement
 unchanged. The remote must support Git atomic pushes; unsupported transports
 fail without falling back to sequential publication. Correct the remote conflict
 or transport configuration, then repeat ordinary sync. Signed dependency and

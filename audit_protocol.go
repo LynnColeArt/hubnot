@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"reflect"
@@ -353,7 +354,7 @@ func importAuditPack(gitdir string, pack []byte, e Event) error {
 	if err := validateAuditPack(pack); err != nil {
 		return err
 	}
-	temporary, err := os.MkdirTemp("", "hn-audit-objects-*")
+	temporary, err := hostfs.MkdirTemp("", "hn-audit-objects-*")
 	if err != nil {
 		return err
 	}

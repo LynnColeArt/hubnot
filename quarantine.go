@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1905,7 +1906,7 @@ func borrowMainObjects(quarantineDir, mainGitDir string) error {
 	if !filepath.IsAbs(objects) || strings.ContainsAny(objects, "\n\r") {
 		return fmt.Errorf("unexpected main object directory %q", objects)
 	}
-	return os.WriteFile(filepath.Join(quarantineDir, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
+	return hostfs.WriteFile(filepath.Join(quarantineDir, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
 }
 
 // mainObjectsCompleteForBorrowing reports whether the main repository is

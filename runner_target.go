@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hubnot/internal/processowner"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"hubnot/internal/migration"
@@ -84,22 +84,17 @@ func runnerTargetGit(parent context.Context, env []string, budget *runnerTargetB
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err == syscall.ESRCH {
-			return os.ErrProcessDone
-		}
-		return err
+	owner, err := processowner.Prepare(cmd)
+	if err != nil {
+		return nil, err
 	}
+	defer owner.Close()
+
 	cmd.WaitDelay = 250 * time.Millisecond
 	output := &runnerTargetOutput{cancel: cancel, budget: budget}
 	cmd.Stdout = runnerTargetWriter{output: output, retain: true}
 	cmd.Stderr = runnerTargetWriter{output: output}
-	err := cmd.Run()
-	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
+	err = owner.Run()
 	if output.overflow {
 		return nil, fmt.Errorf("runner target observation exceeded 64KiB output")
 	}

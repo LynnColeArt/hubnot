@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"regexp"
@@ -93,7 +94,7 @@ func main() {
 	} else if err != nil && !os.IsNotExist(err) {
 		fail(err)
 	}
-	f, err := os.OpenFile(*output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	f, err := hostfs.OpenFile(*output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		fail(err)
 	}

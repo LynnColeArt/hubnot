@@ -3,6 +3,7 @@
 package main
 
 import (
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 )
@@ -12,7 +13,7 @@ func migrationLock(dir string) (func(), error) {
 		return nil, e
 	}
 	p := filepath.Join(dir, "apply.lock")
-	f, e := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, e := hostfs.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return nil, consumerFailure("recovery_required", "Migration is busy or interrupted; automatic recovery is supported on Linux only.")
 	}

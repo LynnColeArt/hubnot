@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
+	"hubnot/internal/hostfs"
 	"path/filepath"
 
 	"hubnot/internal/migration"
@@ -75,7 +75,7 @@ func migrationInitKey(dir string) error {
 	if e := migrationNoLinks(filepath.Dir(dir)); e != nil {
 		return e
 	}
-	if e := os.Mkdir(dir, 0700); e != nil {
+	if e := hostfs.Mkdir(dir, 0700); e != nil {
 		return e
 	}
 	if e := migrationPrivateDir(dir); e != nil {
@@ -85,7 +85,7 @@ func migrationInitKey(dir string) error {
 	if _, e := rand.Read(key); e != nil {
 		return e
 	}
-	return os.WriteFile(filepath.Join(dir, "key"), key, 0600)
+	return hostfs.WriteFile(filepath.Join(dir, "key"), key, 0600)
 }
 
 func migrationNoLinks(path string) error {

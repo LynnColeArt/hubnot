@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 const frameBytes = 8388608
@@ -101,7 +101,7 @@ func readPrivate(path string, limit int, v any) error {
 	if err != nil {
 		return err
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+	if !st.Mode().IsRegular() || !hostfs.PrivatePath(path, 0) {
 		return errors.New("private_file_permissions")
 	}
 	raw, err := readBounded(f, limit)
@@ -130,10 +130,10 @@ func writePrivate(path string, v any, limit int) error {
 		return errors.New("resource_limit")
 	}
 	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err = hostfs.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".tracker-transaction-")
+	f, err := hostfs.CreateTemp(dir, ".tracker-transaction-")
 	if err != nil {
 		return err
 	}
@@ -163,14 +163,14 @@ func writePrivate(path string, v any, limit int) error {
 	return d.Sync()
 }
 func lockJournal(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := hostfs.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	f, err := hostfs.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = hostfs.Flock(int(f.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		f.Close()
 		return nil, errors.New("connector_busy")
 	}

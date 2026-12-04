@@ -1,7 +1,7 @@
 name: Full source suite
 on:
   push:
-    branches: [fix/full-suite-timeout]
+    branches: ['release/**']
   workflow_dispatch:
     inputs:
       race:

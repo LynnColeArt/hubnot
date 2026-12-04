@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -164,14 +165,14 @@ func bindAuditIntent(actor, family, operation string, raw []byte) error {
 	directory := filepath.Dir(authority)
 	for _, part := range []string{family, actor} {
 		directory = filepath.Join(directory, part)
-		if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := hostfs.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		info, err := os.Lstat(directory)
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !hostfs.PrivatePath(directory, 0) {
 			return fmt.Errorf("unsafe private audit intent directory")
 		}
 	}
@@ -186,7 +187,7 @@ func bindAuditIntent(actor, family, operation string, raw []byte) error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	file, err := os.CreateTemp(directory, ".intent-*")
+	file, err := hostfs.CreateTemp(directory, ".intent-*")
 	if err != nil {
 		return err
 	}

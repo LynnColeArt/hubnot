@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -87,14 +88,14 @@ func NewRegistration(m Manifest, executable string, argv []string) (Registration
 	return r, nil
 }
 func hashExecutable(path string) (string, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, err := hostfs.Open(path, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if err != nil {
 		return "", failure("unavailable_module", "selected executable is unavailable")
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.Executable(f, info) {
 		return "", failure("unavailable_module", "selected executable must be a regular executable file")
 	}
 	if info.Size() > ExecutableLimit {
@@ -211,7 +212,7 @@ func privateDirectory(path string, create bool) error {
 			}
 			ancestor = filepath.Dir(ancestor)
 		}
-		if err := os.MkdirAll(base, 0700); err != nil {
+		if err := hostfs.MkdirAll(base, 0700); err != nil {
 			return failure("repository_error", "cannot create private configuration directory")
 		}
 		if err := safepath.CheckDir(base, false); err != nil {
@@ -224,7 +225,7 @@ func privateDirectory(path string, create bool) error {
 			if !create {
 				return nil
 			}
-			if err = os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+			if err = hostfs.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 				return failure("repository_error", "cannot create private extension directory")
 			}
 			info, err = os.Lstat(dir)
@@ -232,7 +233,7 @@ func privateDirectory(path string, create bool) error {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return failure("invalid_input", "unsafe private extension directory")
 		}
-		if info.Mode().Perm() != 0700 {
+		if !hostfs.PrivatePath(dir, 0700) {
 			return failure("invalid_input", "private extension directories must have mode 0700")
 		}
 	}
@@ -243,7 +244,7 @@ func LoadRegistry(path string) (Registry, error) {
 	if err := privateDirectory(path, false); err != nil {
 		return empty, err
 	}
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, err := hostfs.Open(path, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if os.IsNotExist(err) {
 		return empty, nil
 	}
@@ -253,7 +254,7 @@ func LoadRegistry(path string) (Registry, error) {
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		return empty, failure("invalid_input", "registry must be a private regular file with mode 0600")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, RegistryLimit+1))
@@ -323,20 +324,20 @@ func UpdateRegistry(path string, update func(*Registry) error) error {
 	if err := privateDirectory(path, true); err != nil {
 		return err
 	}
-	fd, err := syscall.Open(filepath.Join(filepath.Dir(path), "registry.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, err := hostfs.Open(filepath.Join(filepath.Dir(path), "registry.lock"), syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if err != nil {
 		return failure("repository_error", "cannot lock extension registry")
 	}
 	lock := os.NewFile(uintptr(fd), "registry.lock")
 	defer lock.Close()
 	info, err := lock.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(lock, 0600) {
 		return failure("invalid_input", "unsafe registry lock")
 	}
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		return failure("repository_error", "extension registry is busy")
 	}
-	defer syscall.Flock(fd, syscall.LOCK_UN)
+	defer hostfs.Flock(fd, hostfs.LOCK_UN)
 	registry, err := LoadRegistry(path)
 	if err != nil {
 		return err
@@ -354,7 +355,7 @@ func UpdateRegistry(path string, update func(*Registry) error) error {
 	if len(data) > RegistryLimit {
 		return failure("resource_limit", "registry exceeds byte limit")
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".registry-*")
+	f, err := hostfs.CreateTemp(filepath.Dir(path), ".registry-*")
 	if err != nil {
 		return failure("repository_error", "cannot stage registry")
 	}

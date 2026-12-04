@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"os/exec"
@@ -327,7 +328,7 @@ func contributionPublish(path string, raw []byte) error {
 	if _, e = os.Lstat(p); !os.IsNotExist(e) {
 		return fmt.Errorf("output must be absent")
 	}
-	f, e := os.CreateTemp(filepath.Dir(p), ".hn-contribution-")
+	f, e := hostfs.CreateTemp(filepath.Dir(p), ".hn-contribution-")
 	if e != nil {
 		return e
 	}
@@ -1022,7 +1023,7 @@ func OpenContributionExchange(root string, p c.Policy, window string) (*Contribu
 		return nil, e
 	}
 	created := false
-	if e = os.Mkdir(abs, 0700); e == nil {
+	if e = hostfs.Mkdir(abs, 0700); e == nil {
 		created = true
 	} else if !errors.Is(e, os.ErrExist) {
 		return nil, e
@@ -1061,21 +1062,21 @@ func (x *ContributionExchange) lock() (func(), error) {
 	}
 	// A persistent lock inode plus OS advisory locking survives process death
 	// without deleting another process's lock or requiring unsafe stale cleanup.
-	fd, e := syscall.Open(filepath.Join(x.root, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, e := hostfs.Open(filepath.Join(x.root, "lock"), syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if e != nil {
 		return nil, e
 	}
 	f := os.NewFile(uintptr(fd), "contribution lock")
 	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if e != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		f.Close()
 		return nil, fmt.Errorf("unsafe contribution lock")
 	}
-	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); e != nil {
 		f.Close()
 		return nil, fmt.Errorf("project intake busy: %w", e)
 	}
-	return func() { _ = syscall.Flock(fd, syscall.LOCK_UN); _ = f.Close() }, nil
+	return func() { _ = hostfs.Flock(fd, hostfs.LOCK_UN); _ = f.Close() }, nil
 }
 func (x *ContributionExchange) save(j contributionJournal) error {
 	j.Checksum = ""
@@ -1351,10 +1352,10 @@ func contributionOpenRegular(path string, private bool) (*os.File, error) {
 	if e != nil {
 		return nil, e
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || private && info.Mode().Perm() != 0600 {
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || private && !hostfs.PrivatePath(abs, 0600) {
 		return nil, fmt.Errorf("local regular file with safe mode required")
 	}
-	fd, e := syscall.Open(abs, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, e := hostfs.Open(abs, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, e
 	}

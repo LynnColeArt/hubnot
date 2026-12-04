@@ -71,7 +71,7 @@ func migrationDestinationGitDir(ctx context.Context, repo string) (string, error
 	if e != nil {
 		return "", e
 	}
-	dir := strings.TrimSpace(string(out))
+	dir := filepath.Clean(strings.TrimSpace(string(out)))
 	physical, e := filepath.EvalSymlinks(dir)
 	if e != nil || physical != dir {
 		return "", fmt.Errorf("destination Git directory aliases refused")

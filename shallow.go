@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1445,7 +1446,7 @@ func releaseRecoveredShallowBoundaries(gitDir string, promotions []replicationPr
 	if len(updated) > 0 {
 		updated = append(updated, '\n')
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".hn-shallow-*")
+	temporary, err := hostfs.CreateTemp(filepath.Dir(path), ".hn-shallow-*")
 	if err != nil {
 		return err
 	}

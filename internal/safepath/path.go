@@ -4,6 +4,7 @@ package safepath
 
 import (
 	"fmt"
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,7 @@ func CheckDir(path string, private bool) error {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlink/unsafe directory %s", p)
 		}
-		if private && p == abs && info.Mode().Perm()&0077 != 0 {
+		if private && p == abs && !hostfs.PrivatePath(p, 0) {
 			return fmt.Errorf("directory must be private: %s", p)
 		}
 		if filepath.Dir(p) == p {
@@ -85,7 +86,7 @@ func MkdirTemp(pattern string) (string, error) {
 	if err = CheckDir(parent, false); err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp(parent, pattern)
+	dir, err := hostfs.MkdirTemp(parent, pattern)
 	if err != nil {
 		return "", err
 	}

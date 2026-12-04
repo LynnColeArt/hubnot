@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
+
 	"time"
 
 	"hubnot/internal/artifact"
@@ -657,7 +658,7 @@ type extensionChangeState struct {
 
 func (s *extensionChangeState) close() {
 	if s.lock != nil {
-		_ = syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
+		_ = hostfs.Flock(int(s.lock.Fd()), hostfs.LOCK_UN)
 		s.lock.Close()
 	}
 	s.root.Close()
@@ -677,12 +678,12 @@ func extensionChangesOpenState(common string, create bool) (*extensionChangeStat
 			if !create {
 				return nil, extensionChangesInvalid()
 			}
-			if err = os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+			if err = hostfs.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 				return nil, extensionChangesStateError()
 			}
 			info, err = os.Lstat(path)
 		}
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !hostfs.PrivatePath(path, 0700) {
 			return nil, extensionChangesStateError()
 		}
 	}
@@ -695,11 +696,11 @@ func extensionChangesOpenState(common string, create bool) (*extensionChangeStat
 	}
 	state := &extensionChangeState{root: root}
 	fail := func(e error) (*extensionChangeState, error) { state.close(); return nil, e }
-	flags := os.O_RDWR | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	flags := os.O_RDWR | hostfs.O_NOFOLLOW | hostfs.O_NONBLOCK
 	if create {
 		flags |= os.O_CREATE
 	}
-	state.lock, err = root.OpenFile("lock", flags, 0600)
+	state.lock, err = hostfs.RootOpenFile(root, "lock", flags, 0600)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fail(extensionChangesInvalid())
@@ -707,10 +708,10 @@ func extensionChangesOpenState(common string, create bool) (*extensionChangeStat
 		return fail(extensionChangesStateError())
 	}
 	info, err := state.lock.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(state.lock, 0600) {
 		return fail(extensionChangesStateError())
 	}
-	if err = syscall.Flock(int(state.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = hostfs.Flock(int(state.lock.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		return fail(extensionNativeHostError("repository_error", "private observation state is busy", "retry_identical"))
 	}
 	key, err := state.readFile("key", 32)
@@ -719,7 +720,7 @@ func extensionChangesOpenState(common string, create bool) (*extensionChangeStat
 		if _, err = rand.Read(key); err != nil {
 			return fail(extensionChangesStateError())
 		}
-		f, e := root.OpenFile("key", os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+		f, e := hostfs.RootOpenFile(root, "key", os.O_WRONLY|os.O_CREATE|os.O_EXCL|hostfs.O_NOFOLLOW, 0600)
 		if e != nil {
 			return fail(extensionChangesStateError())
 		}
@@ -738,13 +739,13 @@ func extensionChangesOpenState(common string, create bool) (*extensionChangeStat
 	return state, nil
 }
 func (s *extensionChangeState) readFile(name string, limit int64) ([]byte, error) {
-	f, err := s.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := hostfs.RootOpenFile(s.root, name, os.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		return nil, extensionChangesStateError()
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -808,7 +809,7 @@ func (s *extensionChangeState) write(id string, descriptor extensionChangeCheckp
 			if info.Name() == "key" || info.Name() == "lock" {
 				continue
 			}
-			if len(info.Name()) != 69 || !strings.HasSuffix(info.Name(), ".json") || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			if len(info.Name()) != 69 || !strings.HasSuffix(info.Name(), ".json") || !info.Mode().IsRegular() || !hostfs.PrivateRootPath(s.root, info.Name(), 0600) {
 				return extensionChangesStateError()
 			}
 			if _, e := hex.DecodeString(strings.TrimSuffix(info.Name(), ".json")); e != nil {
@@ -854,7 +855,7 @@ func (s *extensionChangeState) write(id string, descriptor extensionChangeCheckp
 	if !os.IsNotExist(e) {
 		return extensionChangesStateError()
 	}
-	f, err := s.root.OpenFile(id+".json", os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
+	f, err := hostfs.RootOpenFile(s.root, id+".json", os.O_CREATE|os.O_EXCL|os.O_WRONLY|hostfs.O_NOFOLLOW, 0600)
 	if err != nil {
 		return extensionChangesStateError()
 	}

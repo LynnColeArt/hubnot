@@ -1,6 +1,6 @@
 # Go-only release packaging
 
-Build the local packager with Go 1.26 or newer and Git 2.x. It uses the Go
+Build the local packager with Go 1.26.11 or newer and Git 2.x. It uses the Go
 standard library and invokes only Git and Go, using argument arrays. It runs
 without Python, a Unix shell, Docker, provider CLIs or a provider account.
 
@@ -33,8 +33,8 @@ For a subset, use comma-separated `--targets` and `--variants`, for example:
 ./hn-release --rev COMMIT --version 0.1.0-beta.2 --out ../release-linux --targets linux/amd64 --variants native-only
 ```
 
-Unknown or duplicate targets/variants are refused. Windows CLI distribution is
-outside this release matrix. `native-only` builds with `nogithub,noforge`, which
+Unknown or duplicate targets/variants are refused. Windows AMD64 is an explicit
+prerelease target; its ZIP format and qualification requirements are described below. `native-only` builds with `nogithub,noforge`, which
 excludes all installed network adapters while retaining native Git collaboration.
 The `nogithub` tag alone remains GitHub-specific.
 
@@ -117,7 +117,7 @@ enter archive provenance or executable bytes.
 
 ## Assets and verification
 
-The full matrix generates eleven files:
+The default Unix matrix generates eleven files:
 
 - Eight `hubnot_VERSION_OS_ARCH[_native-only].tar.gz` binary archives.
 - `hubnot_VERSION_source.tar.gz` with the exact committed source.
@@ -188,3 +188,22 @@ including GO-2026-4970 (`os.Root` traversal). Current CI pins Go 1.26.11, and
 provenance and reproduction instructions remain historical inputs. Use the
 historical source/workflow when reproducing old assets; current qualification
 workflows build and reuse candidates from the new compiler baseline.
+
+## Windows candidate assets
+
+Select `--targets windows/amd64` explicitly, or include it in a comma-separated
+matrix such as `linux/amd64,linux/arm64,windows/amd64,darwin/arm64`. Windows adds
+`hubnot_VERSION_windows_amd64[_native-only].zip`, with `hn.exe` at the package
+root. Unix binaries and the exact source archive remain `.tar.gz`. `BUILD.json`,
+`PROVENANCE.json` and `SHA256SUMS` retain their version-1 binding schemas. The
+four Unix defaults remain unchanged; an empty library target selection does not
+silently add Windows. Historical Windows-target refusal tests now use the still
+unsupported `windows/arm64` target.
+
+Require the [Windows platform boundary](platform-qualification.md#windows-amd64-candidate-track-december-2026)
+and native evidence before describing a Windows candidate as qualified. Native
+runtime tests in `tests/windowsnative` accept the supplied executable only; with
+`HN_WINDOWS_EXPECTED_VERSION`, `HN_WINDOWS_EXPECTED_SOURCE` and
+`HN_WINDOWS_EXPECTED_TREE` set, they verify adjacent build metadata, actual
+executable bytes, Go build information and product version before the journey.
+They neither rebuild a failed executable nor obtain provider credentials.

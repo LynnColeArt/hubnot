@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	c "hubnot/internal/contribution"
+	"hubnot/internal/hostfs"
 	"hubnot/internal/migration"
 	"hubnot/internal/safepath"
 	"io"
@@ -51,7 +52,7 @@ func contributionStoreRecords(a *contributionAuthority, envs []c.Envelope, inten
 	if e != nil {
 		return e
 	}
-	dir, e := os.MkdirTemp("", "hn-contribution-control-")
+	dir, e := hostfs.MkdirTemp("", "hn-contribution-control-")
 	if e != nil {
 		return e
 	}
@@ -574,21 +575,21 @@ func contributionCommandLock(args []string) (func(), error) {
 }
 
 func lockRepositoryOperation(dir, name string) (func(), error) {
-	fd, e := syscall.Open(filepath.Join(dir, name+".lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, e := hostfs.Open(filepath.Join(dir, name+".lock"), syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if e != nil {
 		return nil, e
 	}
 	file := os.NewFile(uintptr(fd), "contribution operation lock")
 	info, e := file.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if e != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(file, 0600) {
 		file.Close()
 		return nil, fmt.Errorf("unsafe contribution operation lock")
 	}
-	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); e != nil {
 		file.Close()
 		return nil, fmt.Errorf("contribution operation busy: %w", e)
 	}
-	return func() { syscall.Flock(fd, syscall.LOCK_UN); file.Close() }, nil
+	return func() { hostfs.Flock(fd, hostfs.LOCK_UN); file.Close() }, nil
 }
 func contributionValidateLiveRecords(a *contributionAuthority, envs []c.Envelope) error {
 	events, e := collectEvents()

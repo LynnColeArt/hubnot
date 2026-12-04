@@ -112,7 +112,7 @@ The pool name is not an OS/Git/filesystem version guarantee. Runtime observation
 record `uname`, OS release, Go/Git versions, filesystem, temporary environment,
 source inputs and the macOS translation flag; a translated process refuses the
 native qualification path. A latest runner name never proves both architectures.
-Windows remains a future track outside this matrix.
+This historical matrix predates the Windows AMD64 candidate track described below.
 
 The baseline is a full ordinary local checkout, an ordinary local filesystem and
 explicit local bare Git transport. Git is required on PATH; the tested Git
@@ -406,3 +406,48 @@ exact-byte observations after known-host/reachability/native checks. Pink Menace
 name resolution previously succeeded but SSH port 22 refused; there is no remote
 Mac observation to transfer. Missing browser, hardware or user cases remain
 pending rather than narrowing the support promise silently.
+
+## Windows AMD64 candidate track (December 2026)
+
+New candidates can explicitly select `windows/amd64`. Packages are ZIP archives
+containing `hn.exe`, with the same source/compiler/executable/archive bindings as
+Unix assets. Windows remains opt-in; the established default build matrix stays
+unchanged. This is a prerelease track with bounded native observations, not a
+claim that the Linux source suite ran on Windows.
+
+The implementation requires Windows 10 / Windows Server 2016 or newer, NTFS for
+private state, and Git for Windows. Private directories and files receive a
+protected ACL granting access only to their owner, SYSTEM and Administrators.
+Existing broader ACLs are refused. The privileged Windows principals are trusted
+in the same sense as a privileged Unix administrator. FAT cannot enforce this
+boundary and is refused before private content is written. Private temporary
+files also receive an explicit ACL independent of parent inheritance. Reparse
+points and internal junctions are refused at private/root file boundaries.
+
+Kernel byte-range locks use a reserved byte beyond application metadata, so
+ordinary metadata readers remain possible while ownership is held. Handles are
+non-inheritable. Unix lock descriptors now explicitly use close-on-exec.
+
+Windows pipeline execution uses the existing explicit `--backend host
+--allow-unsafe-host-execution` choice for trusted code. Sandbox requests are
+refused. Owned pipeline/module/target-probe processes start suspended, enter a
+kill-on-close Windows job, and resume only after ownership is established.
+Jobs provide lifecycle cleanup; they are not presented as a security sandbox.
+Frame inspection requires a regular input file on Windows; cancellable inherited
+stdin inspection remains a Unix facility. Automatic interrupted migration-lock
+recovery remains Linux-only; Windows conservatively refuses an interrupted lock.
+
+Native development observations used an isolated QEMU/KVM Windows 10 Pro x64 VM,
+build 18362.239, NTFS, Git for Windows 2.56.1.windows.2 and Go 1.26.11-built
+executables. Both variants passed signed issue/memory/proposal journeys, explicit
+host execution and refusal, rejection/retry verification, atomic publication,
+and archive plan/inspect/apply/resume. ACL widening, broad parent inheritance,
+FAT refusal, junction refusal, lock contention, process cancellation and descendant
+cleanup have separate native tests. A file-symlink test reports its missing
+privilege explicitly; the junction test executes independently. Development-byte
+observations must be repeated against frozen release assets.
+
+The Windows workflow separately builds, checksum-verifies and exercises both
+exact package variants on `windows-2025`. Record its actual run result before
+claiming hosted Windows qualification. Linux and macOS evidence does not imply a
+Windows result, and Windows VM evidence does not imply macOS qualification.

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"os/exec"
@@ -129,7 +130,7 @@ func exportPinnedProjectSnapshot(ctx context.Context, gitDir string, s migration
 			_ = p.Close()
 		}
 	}()
-	f, e := os.OpenFile(filepath.Join(root, "git"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, e := hostfs.OpenFile(filepath.Join(root, "git"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return nil, e
 	}

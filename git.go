@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -117,7 +118,7 @@ func requireGitRepository() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("not inside a Git repository")
 	}
-	return gitDir, nil
+	return filepath.Clean(gitDir), nil
 }
 
 func refValue(ref string) (string, bool, error) {

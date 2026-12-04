@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -137,7 +138,7 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 func spoolBlob(ctx context.Context, root string, b Blob, r io.Reader) error {
-	f, e := os.OpenFile(filepath.Join(root, b.Digest[7:]), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, e := hostfs.OpenFile(filepath.Join(root, b.Digest[7:]), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return e
 	}

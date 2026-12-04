@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hubnot/internal/artifact"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -213,27 +214,27 @@ func artifactIntentLock(actor, operation string) (string, func(), error) {
 	if e != nil {
 		return "", nil, e
 	}
-	fd, e := syscall.Open(strings.TrimSuffix(path, ".json")+".lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, e := hostfs.Open(strings.TrimSuffix(path, ".json")+".lock", syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if e != nil {
 		return "", nil, artifactFailure("concurrent_update", "cannot acquire artifact operation lock")
 	}
 	f := os.NewFile(uintptr(fd), "artifact operation lock")
 	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if e != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		f.Close()
 		return "", nil, artifactFailure("repository_error", "unsafe artifact operation lock")
 	}
-	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); e != nil {
 		f.Close()
 		return "", nil, artifactFailure("concurrent_update", "artifact operation is active")
 	}
-	return path, func() { _ = syscall.Flock(fd, syscall.LOCK_UN); _ = f.Close() }, nil
+	return path, func() { _ = hostfs.Flock(fd, hostfs.LOCK_UN); _ = f.Close() }, nil
 }
 
 // The status/evidence reader never creates a directory or lock file. A held
 // existing lock is evidence of uncertainty, not permission to steal a writer.
 func artifactProbeLock(path string) (present, settled bool, err error) {
-	fd, e := syscall.Open(strings.TrimSuffix(path, ".json")+".lock", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, e := hostfs.Open(strings.TrimSuffix(path, ".json")+".lock", syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if errors.Is(e, os.ErrNotExist) {
 		return false, true, nil
 	}
@@ -243,16 +244,16 @@ func artifactProbeLock(path string) (present, settled bool, err error) {
 	f := os.NewFile(uintptr(fd), "artifact operation settlement")
 	defer f.Close()
 	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if e != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		return true, false, artifactFailure("repository_error", "unsafe artifact operation lock")
 	}
-	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); e != nil {
 		if errors.Is(e, syscall.EWOULDBLOCK) || errors.Is(e, syscall.EAGAIN) {
 			return true, false, nil
 		}
 		return true, false, artifactFailure("repository_error", "cannot verify artifact operation settlement")
 	}
-	_ = syscall.Flock(fd, syscall.LOCK_UN)
+	_ = hostfs.Flock(fd, hostfs.LOCK_UN)
 	return true, true, nil
 }
 
@@ -308,7 +309,7 @@ func artifactRawString(raw json.RawMessage) (string, error) {
 }
 func artifactRawNull(raw json.RawMessage) bool { return bytes.Equal(raw, []byte("null")) }
 func artifactReadIntent(ctx context.Context, path string) (*artifactIntent, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, e := hostfs.Open(path, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -318,7 +319,7 @@ func artifactReadIntent(ctx context.Context, path string) (*artifactIntent, erro
 	f := os.NewFile(uintptr(fd), "artifact intent")
 	defer f.Close()
 	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if e != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		return nil, artifactFailure("repository_error", "unsafe immutable artifact intent")
 	}
 	if info.Size() > artifactIntentBytes {

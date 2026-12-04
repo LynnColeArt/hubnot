@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -303,12 +304,12 @@ func (s *EnablementStore) directory(create bool) error {
 			if !create {
 				return nil
 			}
-			if err = os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+			if err = hostfs.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 				return failure("repository_error", "cannot create private enablement directory")
 			}
 			info, err = os.Lstat(path)
 		}
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !hostfs.PrivatePath(path, 0700) {
 			return failure("invalid_input", "enablement directories must be physical and mode 0700")
 		}
 	}
@@ -320,7 +321,7 @@ func (s *EnablementStore) Load() (Enablements, error) {
 	if err := s.directory(false); err != nil {
 		return empty, err
 	}
-	fd, err := syscall.Open(s.path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, err := hostfs.Open(s.path, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if os.IsNotExist(err) {
 		return empty, nil
 	}
@@ -330,7 +331,7 @@ func (s *EnablementStore) Load() (Enablements, error) {
 	f := os.NewFile(uintptr(fd), s.path)
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		return empty, failure("invalid_input", "enablement must be a private regular file with mode 0600")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, RegistryLimit+1))
@@ -460,20 +461,20 @@ func (s *EnablementStore) setWithRandom(registration Registration, enabled bool,
 	if err := s.directory(true); err != nil {
 		return EnablementEntry{}, err
 	}
-	fd, err := syscall.Open(filepath.Join(filepath.Dir(s.path), "enabled.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, err := hostfs.Open(filepath.Join(filepath.Dir(s.path), "enabled.lock"), syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if err != nil {
 		return EnablementEntry{}, failure("repository_error", "cannot lock enablement")
 	}
 	lock := os.NewFile(uintptr(fd), "enabled.lock")
 	defer lock.Close()
 	info, err := lock.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(lock, 0600) {
 		return EnablementEntry{}, failure("invalid_input", "unsafe enablement lock")
 	}
-	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		return EnablementEntry{}, failure("repository_error", "enablement is busy")
 	}
-	defer syscall.Flock(fd, syscall.LOCK_UN)
+	defer hostfs.Flock(fd, hostfs.LOCK_UN)
 	state, err := s.Load()
 	if err != nil {
 		return EnablementEntry{}, err
@@ -497,7 +498,7 @@ func (s *EnablementStore) setWithRandom(registration Registration, enabled bool,
 	if len(data) > RegistryLimit {
 		return EnablementEntry{}, failure("resource_limit", "enablement exceeds byte limit")
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".enabled-*")
+	f, err := hostfs.CreateTemp(filepath.Dir(s.path), ".enabled-*")
 	if err != nil {
 		return EnablementEntry{}, failure("repository_error", "cannot stage enablement")
 	}

@@ -3,6 +3,7 @@ package release
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -14,6 +15,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"os/exec"
@@ -28,7 +30,8 @@ import (
 )
 
 // Options names the complete release inputs. Output must not already exist.
-// Empty Targets/Variants select all supported targets/variants.
+// Empty Targets select the established Unix matrix; Windows is opt-in.
+// Empty Variants select both variants.
 type Options struct {
 	Repository string
 	Revision   string
@@ -73,7 +76,7 @@ type Provenance struct {
 	Assets          []Asset `json:"assets"`
 }
 
-var supportedTargets = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"}
+var supportedTargets = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
 var supportedVariants = []string{"native-only", "standard"}
 var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 
@@ -102,7 +105,11 @@ func Package(ctx context.Context, options Options) error {
 	if options.Output == "" {
 		return errors.New("an explicit new output directory is required")
 	}
-	targets, err := selectValues(options.Targets, supportedTargets, "target")
+	requested := options.Targets
+	if len(requested) == 0 {
+		requested = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"}
+	}
+	targets, err := selectValues(requested, supportedTargets, "target")
 	if err != nil {
 		return err
 	}
@@ -189,7 +196,7 @@ func Package(ctx context.Context, options Options) error {
 			return fmt.Errorf("source lacks required %s", name)
 		}
 	}
-	work, err := os.MkdirTemp("", "hn-release-")
+	work, err := hostfs.MkdirTemp("", "hn-release-")
 	if err != nil {
 		return err
 	}
@@ -200,7 +207,7 @@ func Package(ctx context.Context, options Options) error {
 	}
 	// Stage on the destination filesystem. A final exclusive mkdir claims the
 	// output only after all builds succeed; collisions never replace old files.
-	stage, err := os.MkdirTemp(filepath.Dir(output), ".hn-release-")
+	stage, err := hostfs.MkdirTemp(filepath.Dir(output), ".hn-release-")
 	if err != nil {
 		return err
 	}
@@ -237,16 +244,25 @@ func Package(ctx context.Context, options Options) error {
 			if err != nil {
 				return err
 			}
-			contents := []entry{{name: "hn", mode: 0755, data: binary}, {name: "BUILD.json", mode: 0644, data: metadata}, {name: "INSTALL.md", mode: 0644, data: installation(options.Version, target, variant)}}
+			executableName, extension := "hn", ".tar.gz"
+			if strings.HasPrefix(target, "windows/") {
+				executableName, extension = "hn.exe", ".zip"
+			}
+			contents := []entry{{name: executableName, mode: 0755, data: binary}, {name: "BUILD.json", mode: 0644, data: metadata}, {name: "INSTALL.md", mode: 0644, data: installation(options.Version, target, variant)}}
 			for _, e := range files {
 				if e.name == "LICENSE" || e.name == "README.md" || e.name == "CHANGELOG.md" || strings.HasPrefix(e.name, "docs/") {
 					contents = append(contents, e)
 				}
 			}
-			if err := archive(filepath.Join(stage, name+".tar.gz"), name, contents, stamp); err != nil {
+			archiveName := name + extension
+			writer := archive
+			if extension == ".zip" {
+				writer = zipArchive
+			}
+			if err := writer(filepath.Join(stage, archiveName), name, contents, stamp); err != nil {
 				return err
 			}
-			asset, err := archiveAsset(stage, name+".tar.gz", &build)
+			asset, err := archiveAsset(stage, archiveName, &build)
 			if err != nil {
 				return err
 			}
@@ -258,7 +274,7 @@ func Package(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(stage, "PROVENANCE.json"), metadata, 0644); err != nil {
+	if err := hostfs.WriteFile(filepath.Join(stage, "PROVENANCE.json"), metadata, 0644); err != nil {
 		return err
 	}
 	if err := writeChecksums(stage); err != nil {
@@ -267,7 +283,7 @@ func Package(ctx context.Context, options Options) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := os.Mkdir(output, 0755); err != nil {
+	if err := hostfs.Mkdir(output, 0755); err != nil {
 		return fmt.Errorf("claim output directory: %w", err)
 	}
 	complete := false
@@ -507,10 +523,10 @@ func checkVersionVariable(files []entry) error {
 func extract(dir string, files []entry) error {
 	for _, e := range files {
 		name := filepath.Join(dir, filepath.FromSlash(e.name))
-		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+		if err := hostfs.MkdirAll(filepath.Dir(name), 0755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(name, e.data, os.FileMode(e.mode)); err != nil {
+		if err := hostfs.WriteFile(name, e.data, os.FileMode(e.mode)); err != nil {
 			return err
 		}
 		if err := os.Chmod(name, os.FileMode(e.mode)); err != nil {
@@ -544,11 +560,45 @@ func (p packager) build(ctx context.Context, source, work, version, target, vari
 }
 
 func installation(version, target, variant string) []byte {
-	return []byte(fmt.Sprintf("# Install Hubnot %s\n\nTarget: %s. Variant: %s.\n\nInstall the included hn executable in a directory on PATH. Git 2.x is required.\nRun `hn version` to check the version. Product documentation is in README.md and docs/.\nNative-only excludes all network adapters; standard includes installed adapters.\nThese builds are unsigned and are not Apple-notarized. Cross-compilation alone\ndoes not establish runtime qualification; consult release verification evidence.\n", version, target, variant))
+	executable := "hn"
+	platform := ""
+	if strings.HasPrefix(target, "windows/") {
+		executable = "hn.exe"
+		platform = "Windows 10 or Windows Server 2016 and newer, NTFS, and Git for Windows are required.\nPrivate state permits only the owner, SYSTEM and Administrators.\nSandbox execution is unavailable; host pipelines require explicit unsafe-host opt-in.\nFrame inspection on Windows accepts regular input files only.\n"
+	}
+	return []byte(fmt.Sprintf("# Install Hubnot %s\n\nTarget: %s. Variant: %s.\n\nInstall %s in a directory on PATH. Git 2.x is required.\nRun `%s version` to check the version. Documentation is in README.md and docs/.\n%sNative-only excludes all network adapters; standard includes installed adapters.\nThese executables are unsigned. Cross-compilation alone does not establish\nruntime qualification; consult the exact release verification evidence.\n", version, target, variant, executable, executable, platform))
+}
+func zipArchive(filename, prefix string, files []entry, stamp time.Time) (err error) {
+	f, err := hostfs.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	z := zip.NewWriter(f)
+	ordered := append([]entry(nil), files...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].name < ordered[j].name })
+	for i, e := range ordered {
+		if i > 0 && ordered[i-1].name == e.name {
+			err = fmt.Errorf("duplicate archive member %q", e.name)
+			break
+		}
+		header := zip.FileHeader{Name: prefix + "/" + e.name, Method: zip.Deflate}
+		header.SetMode(os.FileMode(e.mode))
+		header.SetModTime(stamp)
+		var writer io.Writer
+		writer, err = z.CreateHeader(&header)
+		if err != nil {
+			break
+		}
+		if _, err = writer.Write(e.data); err != nil {
+			break
+		}
+	}
+	return errors.Join(err, z.Close())
 }
 
 func archive(filename, prefix string, files []entry, stamp time.Time) (err error) {
-	f, err := os.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	f, err := hostfs.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
 		return err
 	}
@@ -610,5 +660,5 @@ func writeChecksums(dir string) error {
 		}
 		fmt.Fprintf(&sums, "%s  %s\n", digest, file.Name())
 	}
-	return os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums.String()), 0644)
+	return hostfs.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums.String()), 0644)
 }

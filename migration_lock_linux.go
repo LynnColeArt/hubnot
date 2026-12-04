@@ -1,6 +1,7 @@
 package main
 
 import (
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,11 +18,11 @@ func migrationLock(dir string) (func(), error) {
 		return nil, e
 	}
 	path := filepath.Join(dir, "apply.lock")
-	flags := syscall.O_RDWR | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_CLOEXEC
-	fd, e := syscall.Open(path, flags|syscall.O_CREAT|syscall.O_EXCL, 0600)
+	flags := syscall.O_RDWR | hostfs.O_NOFOLLOW | hostfs.O_NONBLOCK | syscall.O_CLOEXEC
+	fd, e := hostfs.Open(path, flags|syscall.O_CREAT|syscall.O_EXCL, 0600)
 	fresh := e == nil
 	if os.IsExist(e) {
-		fd, e = syscall.Open(path, flags, 0)
+		fd, e = hostfs.Open(path, flags, 0)
 	}
 	failure := func(code, message string) (func(), error) { return nil, consumerFailure(code, message) }
 	if e != nil {
@@ -33,7 +34,7 @@ func migrationLock(dir string) (func(), error) {
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		return fail("recovery_required", "Migration lock ownership cannot be verified.")
 	}
-	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); e != nil {
 		if e == syscall.EWOULDBLOCK || e == syscall.EAGAIN {
 			return fail("migration_busy", "Another process owns this migration session.")
 		}

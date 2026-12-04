@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"hubnot/internal/processowner"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -32,7 +34,12 @@ func (hostBackend) RunStep(ctx context.Context, root string, step PipelineStep, 
 	command.Env = environment
 	command.Stdout = output
 	command.Stderr = output
-	return command.Run()
+	owner, err := processowner.Prepare(command)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	return owner.Run()
 }
 
 type bubblewrapBackend struct {
@@ -53,6 +60,9 @@ func newBubblewrapBackend() bubblewrapBackend {
 func (backend bubblewrapBackend) Name() string { return "sandbox" }
 
 func (backend bubblewrapBackend) Available() error {
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("sandbox execution is unavailable on Windows; trusted pipelines require --backend host and --allow-unsafe-host-execution")
+	}
 	if backend.binary == "" {
 		return fmt.Errorf("bubblewrap is not installed; install bwrap or explicitly select --backend host")
 	}

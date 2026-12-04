@@ -1,0 +1,68 @@
+name: Windows native qualification
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.11'
+      - name: Record host and test native ownership primitives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Environment]::OSVersion.VersionString
+          go version
+          git --version
+          go test -count=1 -timeout=3m -v ./internal/hostfs ./internal/processowner ./internal/gitpublish
+          if ($LASTEXITCODE -ne 0) { throw 'Native ownership tests failed' }
+          go build ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Windows source build failed' }
+      - name: Package and verify exact Windows assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:RUNNER_TEMP windows-candidate
+          go run ./cmd/hn-release --source . --rev $env:GITHUB_SHA --version 0.0.0-windows-proof --targets windows/amd64 --out $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+          $manifest = Get-Content (Join-Path $bundle PROVENANCE.json) -Raw | ConvertFrom-Json
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($manifest.source_commit -ne $env:GITHUB_SHA -or $manifest.source_tree -ne $tree -or $manifest.compiler -ne 'go1.26.11') { throw 'Candidate source/compiler mismatch' }
+          foreach ($line in Get-Content (Join-Path $bundle SHA256SUMS)) {
+            $fields = $line -split '  ', 2
+            if ($fields.Count -ne 2 -or (Get-FileHash (Join-Path $bundle $fields[1]) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $fields[0]) { throw 'Candidate checksum mismatch' }
+          }
+          go test -c -o "$env:RUNNER_TEMP/windowsnative.test.exe" ./tests/windowsnative
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime test build failed' }
+          $nativeAssets = @($manifest.assets | Where-Object { $_.build })
+          if ($nativeAssets.Count -ne 2 -or (($nativeAssets.build.variant | Sort-Object) -join ',') -ne 'native-only,standard') { throw 'Incomplete Windows variant set' }
+          $env:HN_WINDOWS_EXPECTED_VERSION = $manifest.version
+          $env:HN_WINDOWS_EXPECTED_SOURCE = $manifest.source_commit
+          $env:HN_WINDOWS_EXPECTED_TREE = $manifest.source_tree
+          foreach ($asset in $nativeAssets) {
+            $unpacked = Join-Path $env:RUNNER_TEMP ($asset.name -replace '\.zip$', '')
+            Expand-Archive (Join-Path $bundle $asset.name) -DestinationPath $unpacked
+            $root = Get-ChildItem $unpacked -Directory | Select-Object -First 1
+            $binary = Join-Path $root.FullName hn.exe
+            $build = Get-Content (Join-Path $root.FullName BUILD.json) -Raw | ConvertFrom-Json
+            if ($build.source_commit -ne $env:GITHUB_SHA -or $build.target -ne 'windows/amd64' -or (Get-FileHash $binary -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.build.executable_sha256) { throw 'Executable provenance mismatch' }
+            $env:HN_WINDOWS_BINARY = $binary
+            & "$env:RUNNER_TEMP/windowsnative.test.exe" '-test.v' '-test.timeout=5m'
+            if ($LASTEXITCODE -ne 0) { throw "Native package runtime failed: $($asset.name)" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-candidate
+          path: ${{ runner.temp }}/windows-candidate
+          if-no-files-found: ignore

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"os/exec"
@@ -544,10 +545,10 @@ func executePipeline(parentContext context.Context, commit, pipelineName string,
 	defer os.RemoveAll(root)
 	home := filepath.Join(root, ".hn-runner-home")
 	temp := filepath.Join(root, ".hn-runner-tmp")
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := hostfs.MkdirAll(home, 0o700); err != nil {
 		return executionResult{}, err
 	}
-	if err := os.MkdirAll(temp, 0o700); err != nil {
+	if err := hostfs.MkdirAll(temp, 0o700); err != nil {
 		return executionResult{}, err
 	}
 
@@ -644,7 +645,7 @@ func extractCommit(commit string) (string, error) {
 	if len(archive) > maxArchiveSize {
 		return "", fmt.Errorf("run archive exceeds %d bytes", maxArchiveSize)
 	}
-	root, err := os.MkdirTemp("", "hn-run-")
+	root, err := hostfs.MkdirTemp("", "hn-run-")
 	if err != nil {
 		return "", err
 	}
@@ -672,17 +673,17 @@ func extractCommit(commit string) (string, error) {
 		case tar.TypeXGlobalHeader, tar.TypeXHeader:
 			continue
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
+			if err := hostfs.MkdirAll(target, 0o755); err != nil {
 				return "", err
 			}
 		case tar.TypeReg, tar.TypeRegA:
 			if header.Size < 0 || header.Size > maxArchiveSize {
 				return "", fmt.Errorf("unsafe archive entry size for %q", header.Name)
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := hostfs.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return "", err
 			}
-			file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, os.FileMode(header.Mode)&0o777)
+			file, err := hostfs.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, os.FileMode(header.Mode)&0o777)
 			if err != nil {
 				return "", err
 			}

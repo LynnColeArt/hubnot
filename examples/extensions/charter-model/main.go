@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -704,7 +705,7 @@ func save(path string, v any) error {
 	if e != nil {
 		return e
 	}
-	file, e := os.CreateTemp(filepath.Dir(path), ".charter-*")
+	file, e := hostfs.CreateTemp(filepath.Dir(path), ".charter-*")
 	if e != nil {
 		return e
 	}

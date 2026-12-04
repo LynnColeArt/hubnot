@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	c "hubnot/internal/contribution"
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,7 +54,7 @@ func contributionSetAuthority(args []string) error {
 	if e != nil {
 		return e
 	}
-	lock, e := os.OpenFile(filepath.Join(dir, "authority.lock"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, e := hostfs.OpenFile(filepath.Join(dir, "authority.lock"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
 	}

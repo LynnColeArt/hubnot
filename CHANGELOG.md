@@ -8,6 +8,18 @@ experimental. Beta prerelease publication does not by itself adopt the full
 
 ### Added
 
+- Opt-in Windows AMD64 ZIP packages in both variants, native ACL validation,
+  private file creation independent of parent inheritance, kernel ownership
+  locks, job-based process cleanup, and a bounded native Windows CLI track.
+- Linux migration locks survive process termination without PID-based takeover.
+  Resume authenticates saved state and reconciles exact native writes; live,
+  legacy/ambiguous, tampered and divergent states fail closed.
+- Guarded rejection regression coverage for signed exact-revision decisions,
+  actor/maintainer checks, lost-response retries and stale revisions.
+- Atomic actor/proposal-code/memory publication prevents partial ref advertisements.
+- New candidate builds require Go 1.26.11; the older compiler produced standard
+  library vulnerability findings. Historical assets remain immutable.
+
 - Source-only native runner efficiency: verified obsolete-lineage skips,
   shared exact signed-base latest-per-trusted-runner threshold suppression,
   requester-only signed queued withdrawal with normalized retries, status and

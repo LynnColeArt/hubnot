@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -91,7 +92,7 @@ func ensureIdentityKeyringDirectories(paths identityKeyringLayout) error {
 func ensurePrivateDirectory(path string) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.Mkdir(path, 0o700); err != nil {
+		if err := hostfs.Mkdir(path, 0o700); err != nil {
 			return fmt.Errorf("create private identity directory: %w", err)
 		}
 		if err := os.Chmod(path, 0o700); err != nil {
@@ -112,7 +113,7 @@ func validatePrivateDirectory(path string, info os.FileInfo) error {
 	if !info.IsDir() {
 		return fmt.Errorf("private identity path %s is not a directory", path)
 	}
-	if info.Mode().Perm() != 0o700 {
+	if !hostfs.PrivatePath(path, 0700) {
 		return fmt.Errorf("private identity directory %s has unsafe permissions", path)
 	}
 	return nil
@@ -133,13 +134,13 @@ func readPrivateFileBounded(path string, maximum int64) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("private identity path %s is not a regular file", path)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if !hostfs.PrivatePath(path, 0600) {
 		return nil, fmt.Errorf("private identity file %s has unsafe permissions", path)
 	}
 	if info.Size() > maximum {
 		return nil, fmt.Errorf("private identity file %s is too large", path)
 	}
-	file, err := os.Open(path)
+	file, err := hostfs.OpenFile(path, os.O_RDONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -186,14 +187,14 @@ func writePrivateFileAtomicWithReplacement(path string, contents []byte, replace
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("private identity path %s is not a regular file", path)
 		}
-		if info.Mode().Perm() != 0o600 {
+		if !hostfs.PrivatePath(path, 0600) {
 			return fmt.Errorf("private identity file %s has unsafe permissions", path)
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
-	temporary, err := os.CreateTemp(directory, ".hn-private-*")
+	temporary, err := hostfs.CreateTemp(directory, ".hn-private-*")
 	if err != nil {
 		return err
 	}
@@ -227,17 +228,7 @@ func writePrivateFileAtomicWithReplacement(path string, contents []byte, replace
 	return syncPrivateDirectory(directory)
 }
 
-func syncPrivateDirectory(directory string) error {
-	directoryHandle, err := os.Open(directory)
-	if err != nil {
-		return err
-	}
-	defer directoryHandle.Close()
-	if err := directoryHandle.Sync(); err != nil {
-		return err
-	}
-	return nil
-}
+func syncPrivateDirectory(directory string) error { return hostfs.SyncDirectory(directory) }
 
 func identityFromRecord(record identityRecord) *Identity {
 	return &Identity{

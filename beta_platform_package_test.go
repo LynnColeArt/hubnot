@@ -2,10 +2,12 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -29,7 +31,7 @@ func betaPackageTargetSet(value string) (map[string]bool, error) {
 	targets := make(map[string]bool)
 	for _, target := range strings.Split(value, ",") {
 		switch target {
-		case "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64":
+		case "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64":
 		default:
 			return nil, fmt.Errorf("unknown candidate target %q", target)
 		}
@@ -97,70 +99,74 @@ func TestBetaPlatformCandidateBundle(t *testing.T) {
 		}
 		seen[asset.Name] = true
 		archive := filepath.Join(*betaPackageBundle, asset.Name)
-		file, err := os.Open(archive)
-		if err != nil {
-			t.Fatal(err)
-		}
-		gz, err := gzip.NewReader(file)
-		if err != nil {
-			file.Close()
-			t.Fatal(err)
-		}
-		reader := tar.NewReader(gz)
 		var build *release.BuildProvenance
 		executable := ""
+		compilerFromBinary := ""
+		binarySettings := map[string]string{}
 		members := map[string]bool{}
-		root := strings.TrimSuffix(asset.Name, ".tar.gz") + "/"
-		for {
-			h, e := reader.Next()
-			if e == io.EOF {
-				break
-			}
-			if e != nil {
-				t.Fatal(e)
-			}
+		root := strings.TrimSuffix(strings.TrimSuffix(asset.Name, ".tar.gz"), ".zip") + "/"
+		for _, member := range betaCandidateArchiveMembers(t, archive) {
+			h, data := member.header, member.data
 			if !strings.HasPrefix(h.Name, root) || strings.Contains(h.Name, "\\") || strings.Contains(h.Name, "../") || members[h.Name] || h.Typeflag != tar.TypeReg {
 				t.Fatal("unsafe/duplicate/nonregular archive member", h.Name)
 			}
 			members[h.Name] = true
-			data, e := io.ReadAll(reader)
-			if e != nil {
-				t.Fatal(e)
-			}
 			switch strings.TrimPrefix(h.Name, root) {
-			case "hn":
+			case "hn", "hn.exe":
+				if executable != "" {
+					t.Fatal("multiple application executables")
+				}
+				info, err := buildinfo.Read(bytes.NewReader(data))
+				if err != nil {
+					t.Fatal(err)
+				}
+				compilerFromBinary = info.GoVersion
+				for _, setting := range info.Settings {
+					binarySettings[setting.Key] = setting.Value
+				}
+
 				executable = fmt.Sprintf("%x", sha256.Sum256(data))
 				if h.Mode != 0755 {
 					t.Fatal("application is not executable")
 				}
 			case "BUILD.json":
 				build = new(release.BuildProvenance)
-				if e = json.Unmarshal(data, build); e != nil {
+				if e := json.Unmarshal(data, build); e != nil {
 					t.Fatal(e)
 				}
 			}
-		}
-		if err := gz.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := file.Close(); err != nil {
-			t.Fatal(err)
 		}
 		if asset.Build == nil {
 			if asset.Name != "hubnot_"+manifest.Version+"_source.tar.gz" || build != nil || executable != "" || !members[root+"go.mod"] {
 				t.Fatal("invalid source archive")
 			}
 		} else {
-			if !reflect.DeepEqual(build, asset.Build) || build.SourceCommit != head || build.SourceTree != tree || build.Compiler != manifest.Compiler || build.Version != manifest.Version || build.ExecutableSHA256 != executable {
+			if compilerFromBinary != manifest.Compiler || !reflect.DeepEqual(build, asset.Build) || build.SourceCommit != head || build.SourceTree != tree || build.Compiler != manifest.Compiler || build.Version != manifest.Version || build.ExecutableSHA256 != executable {
 				t.Fatal("archive BUILD/executable provenance disagreement", asset.Name)
 			}
+			platform := strings.Split(build.Target, "/")
+			expectedTags := ""
+			if build.Variant == "native-only" {
+				expectedTags = "nogithub,noforge"
+			}
+			if len(platform) != 2 || binarySettings["GOOS"] != platform[0] || binarySettings["GOARCH"] != platform[1] || binarySettings["-tags"] != expectedTags {
+				t.Fatal("executable target/tags mismatch", asset.Name)
+			}
+
 			suffix := ""
 			if build.Variant == "native-only" {
 				suffix = "_native-only"
 			} else if build.Variant != "standard" {
 				t.Fatal("unknown variant")
 			}
-			expected := "hubnot_" + manifest.Version + "_" + strings.ReplaceAll(build.Target, "/", "_") + suffix + ".tar.gz"
+			extension, executableName := ".tar.gz", "hn"
+			if strings.HasPrefix(build.Target, "windows/") {
+				extension, executableName = ".zip", "hn.exe"
+			}
+			if !members[root+executableName] {
+				t.Fatal("platform executable missing", asset.Name)
+			}
+			expected := "hubnot_" + manifest.Version + "_" + strings.ReplaceAll(build.Target, "/", "_") + suffix + extension
 			if expected != asset.Name {
 				t.Fatal("archive name and target disagree")
 			}
@@ -374,4 +380,64 @@ func TestBetaPlatformPackageInstallAndRuntime(t *testing.T) {
 			}
 		})
 	}
+}
+
+type betaCandidateArchiveMember struct {
+	header *tar.Header
+	data   []byte
+}
+
+func betaCandidateArchiveMembers(t *testing.T, path string) []betaCandidateArchiveMember {
+	t.Helper()
+	result := []betaCandidateArchiveMember{}
+	if strings.HasSuffix(path, ".zip") {
+		reader, e := zip.OpenReader(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer reader.Close()
+		for _, entry := range reader.File {
+			file, e := entry.Open()
+			if e != nil {
+				t.Fatal(e)
+			}
+			data, e := io.ReadAll(file)
+			file.Close()
+			if e != nil {
+				t.Fatal(e)
+			}
+			kind := byte(tar.TypeReg)
+			if !entry.Mode().IsRegular() {
+				kind = tar.TypeSymlink
+			}
+			result = append(result, betaCandidateArchiveMember{&tar.Header{Name: entry.Name, Mode: int64(entry.Mode().Perm()), Typeflag: kind}, data})
+		}
+		return result
+	}
+	file, e := os.Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer file.Close()
+	gz, e := gzip.NewReader(file)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer gz.Close()
+	reader := tar.NewReader(gz)
+	for {
+		h, e := reader.Next()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		data, e := io.ReadAll(reader)
+		if e != nil {
+			t.Fatal(e)
+		}
+		result = append(result, betaCandidateArchiveMember{h, data})
+	}
+	return result
 }

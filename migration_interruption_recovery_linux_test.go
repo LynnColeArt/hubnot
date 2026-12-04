@@ -65,7 +65,7 @@ func TestMigrationInterruptedProcessRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestMigrationInterruptedProcessRecovery$")
-	child.Env = append(os.Environ(), "HN_TEST_INTERRUPTED_SESSION="+s.Directory)
+	child.Env = append(os.Environ(), "HN_TEST_INTERRUPTED_SESSION="+s.Directory, "TMPDIR="+t.TempDir())
 	out, e := child.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(e, &exit) || exit.ExitCode() != 23 {
@@ -138,5 +138,110 @@ func TestMigrationRecoveryLocksFailClosed(t *testing.T) {
 		if _, e = migrationLock(dir); e == nil || !strings.HasPrefix(e.Error(), "recovery_required:") || strings.Contains(e.Error(), dir) {
 			t.Fatalf("ambiguous lock %v", e)
 		}
+	}
+}
+
+type interruptedLocalMigrationDestination struct{ LocalMigrationDestination }
+
+func (d interruptedLocalMigrationDestination) Apply(ctx context.Context, in migration.Intent, ac migration.ApplyContext) (migration.Receipt, error) {
+	receipt, e := d.LocalMigrationDestination.Apply(ctx, in, ac)
+	if e == nil {
+		os.Exit(23)
+	}
+	return receipt, e
+}
+
+func TestMigrationInterruptedNativeRefRecovery(t *testing.T) {
+	ctx := context.Background()
+	if dir := os.Getenv("HN_TEST_INTERRUPTED_NATIVE_SESSION"); dir != "" {
+		session, e := OpenMigrationSession(ctx, dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		d := interruptedLocalMigrationDestination{LocalMigrationDestination{session.Plan.Destination.Repository}}
+		if e = ApplyMigration(ctx, session, d, "operator"); e != nil {
+			t.Fatal(e)
+		}
+		t.Fatal("expected abrupt exit after real native promotion")
+	}
+	source := inReplicationTestRepository(t)
+	signer := testIdentity(t, "Native recovery source")
+	event := newEvent(signer, "issue.open", 1, "")
+	event.Title = "Exact signed native recovery"
+	signed, e := appendEvent(event, signer)
+	if e != nil {
+		t.Fatal(e)
+	}
+	snapshot, e := ExportProjectSnapshot(ctx, filepath.Join(source, ".git"), []string{"refs/heads/main", actorRef(signer.Actor)}, migration.DefaultLimits())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer snapshot.Close()
+	for _, divergent := range []bool{false, true} {
+		name := "exact"
+		if divergent {
+			name = "divergent"
+		}
+		t.Run(name, func(t *testing.T) {
+			destination := migrationBare(t)
+			d := LocalMigrationDestination{destination}
+			session, e := PrepareMigration(ctx, filepath.Join(t.TempDir(), "session"), snapshot.Snapshot, snapshot, migration.Selection{Destination: d.Locator()}, d, migration.DefaultLimits(), []migration.Decision{{FindingID: "local/governance", Action: "preserve", Mapping: json.RawMessage(`{}`)}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			child := exec.Command(os.Args[0], "-test.run=^TestMigrationInterruptedNativeRefRecovery$")
+			child.Env = append(os.Environ(), "HN_TEST_INTERRUPTED_NATIVE_SESSION="+session.Directory, "TMPDIR="+t.TempDir())
+			output, e := child.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(e, &exit) || exit.ExitCode() != 23 {
+				t.Fatalf("child %v %s", e, output)
+			}
+			for _, native := range snapshot.Snapshot.NativeRefs {
+				ref, e := migrationObservationRef(snapshot.Snapshot.SourceID, native)
+				if e != nil {
+					t.Fatal(e)
+				}
+				actual, e := migrationReadRef(ctx, destination, ref)
+				if e != nil || actual != native.OID {
+					t.Fatal("durable native promotion missing", ref, actual, e)
+				}
+				if native.Kind == "actor" && actual != signed.Commit {
+					t.Fatal("signed actor bytes changed")
+				}
+			}
+			if divergent {
+				ref, _ := migrationObservationRef(snapshot.Snapshot.SourceID, snapshot.Snapshot.NativeRefs[0])
+				wrong, e := projectGit(ctx, destination, []byte("divergent destination"), 256, "hash-object", "-w", "--stdin")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e = projectGit(ctx, destination, nil, 256, "update-ref", ref, strings.TrimSpace(string(wrong))); e != nil {
+					t.Fatal(e)
+				}
+			}
+			before, e := projectGit(ctx, destination, nil, 1<<20, "for-each-ref", "--format=%(refname) %(objectname)")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = OpenMigrationSession(ctx, session.Directory); e != nil {
+				t.Fatal(e)
+			}
+			e = ApplyMigration(ctx, session, d, "operator")
+			if divergent && e == nil {
+				t.Fatal("divergent native state silently overwritten")
+			}
+			if !divergent && e != nil {
+				t.Fatal(e)
+			}
+			if !divergent {
+				if e = ApplyMigration(ctx, session, d, "operator"); e != nil {
+					t.Fatal("completed native retry", e)
+				}
+			}
+			after, e := projectGit(ctx, destination, nil, 1<<20, "for-each-ref", "--format=%(refname) %(objectname)")
+			if e != nil || string(after) != string(before) {
+				t.Fatal("resume changed durable destination refs", e)
+			}
+		})
 	}
 }

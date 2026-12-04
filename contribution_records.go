@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	c "hubnot/internal/contribution"
+	"hubnot/internal/hostfs"
 	"hubnot/internal/migration"
 	"hubnot/internal/safepath"
 	"os"
@@ -39,7 +40,7 @@ func contributionDirectory(create bool) (string, error) {
 		dir = filepath.Join(dir, p)
 		info, e := os.Lstat(dir)
 		if errors.Is(e, os.ErrNotExist) && create {
-			e = os.Mkdir(dir, 0700)
+			e = hostfs.Mkdir(dir, 0700)
 			if e != nil {
 				return "", e
 			}
@@ -48,7 +49,7 @@ func contributionDirectory(create bool) (string, error) {
 		if e != nil {
 			return "", e
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !hostfs.PrivatePath(dir, 0) {
 			return "", fmt.Errorf("unsafe contribution directory")
 		}
 	}
@@ -1112,7 +1113,7 @@ func contributionSharedDirectory(create bool) (string, error) {
 	for _, part := range []string{"hn", "contribution"} {
 		dir = filepath.Join(dir, part)
 		if _, e = os.Lstat(dir); os.IsNotExist(e) && create {
-			if e = os.Mkdir(dir, 0700); e != nil {
+			if e = hostfs.Mkdir(dir, 0700); e != nil {
 				return "", e
 			}
 		}

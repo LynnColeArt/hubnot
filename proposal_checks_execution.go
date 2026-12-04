@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"runtime"
@@ -254,7 +255,7 @@ func probeAutomaticSandbox(ctx context.Context, backend bubblewrapBackend) error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	workspace, err := os.MkdirTemp("", "hn-check-probe-")
+	workspace, err := hostfs.MkdirTemp("", "hn-check-probe-")
 	if err != nil {
 		return err
 	}

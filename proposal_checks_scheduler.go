@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,7 +48,7 @@ func readAutomaticLedger(path string) (*automaticLedger, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if !info.Mode().IsRegular() || !hostfs.PrivatePath(path, 0600) {
 		return nil, fmt.Errorf("unsafe automatic check ledger")
 	}
 	raw, err := os.ReadFile(path)
@@ -73,17 +74,17 @@ func writeAutomaticLedger(path string, ledger *automaticLedger) error {
 }
 
 func lockAutomaticLedger(path string) (func(), error) {
-	fd, err := syscall.Open(path+".lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, err := hostfs.Open(path+".lock", syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, err
 	}
 	file := os.NewFile(uintptr(fd), "automatic check ledger lock")
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(file, 0600) {
 		file.Close()
 		return nil, fmt.Errorf("unsafe automatic check ledger lock")
 	}
-	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		file.Close()
 		return nil, fmt.Errorf("automatic check ledger busy: %w", err)
 	}

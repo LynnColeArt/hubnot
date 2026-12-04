@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"hubnot/internal/hostfs"
 	"hubnot/internal/safepath"
 	"io"
 	"os"
@@ -287,7 +288,7 @@ func readArtifactExchange(ctx context.Context, path string) ([]byte, error) {
 		if e != nil || safepath.CheckDir(filepath.Dir(absolute), false) != nil {
 			return nil, artifactFailure("invalid_input", "unsafe exchange input path")
 		}
-		fd, e := syscall.Open(absolute, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		fd, e := hostfs.Open(absolute, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 		if e != nil {
 			return nil, artifactFailure("invalid_input", "cannot open exchange input regular file")
 		}
@@ -340,7 +341,7 @@ func artifactExchangeWrite(ctx context.Context, path string, raw []byte) error {
 	} else if !os.IsNotExist(e) {
 		return artifactFailure("invalid_input", "cannot inspect exchange output")
 	}
-	f, e := os.CreateTemp(filepath.Dir(absolute), ".hn-artifact-exchange-")
+	f, e := hostfs.CreateTemp(filepath.Dir(absolute), ".hn-artifact-exchange-")
 	if e != nil {
 		return artifactFailure("repository_error", "cannot create exchange output")
 	}
@@ -517,7 +518,7 @@ func (w *artifactBlobWriter) write(oid string, body []byte) error {
 	}
 	if w.session == nil {
 		var err error
-		w.scratch, err = os.CreateTemp("", "hn-artifact-blob-")
+		w.scratch, err = hostfs.CreateTemp("", "hn-artifact-blob-")
 		if err != nil {
 			return err
 		}
@@ -881,7 +882,7 @@ func loadArtifactOpaqueIndex(ctx context.Context) (*artifactExchange, error) {
 	}
 	if info, statErr := os.Lstat(path); os.IsNotExist(statErr) {
 		return &artifactExchange{Protocol: artifactExchangeProtocol, Mode: "opaque", Refs: []artifactSource{}, Objects: []artifactExchangeObject{}}, nil
-	} else if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	} else if statErr != nil || !info.Mode().IsRegular() || !hostfs.PrivatePath(path, 0600) {
 		return nil, artifactFailure("invalid_input", "unsafe opaque public index file")
 	}
 	raw, e := readArtifactExchange(ctx, path)
@@ -916,20 +917,20 @@ func preserveArtifactExchange(ctx context.Context, b *artifactExchange) (map[str
 	if e != nil {
 		return nil, e
 	}
-	fd, e := syscall.Open(path+".lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, e := hostfs.Open(path+".lock", syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if e != nil {
 		return nil, artifactFailure("concurrent_update", "opaque index is busy")
 	}
 	f := os.NewFile(uintptr(fd), "opaque index lock")
 	defer f.Close()
 	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if e != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		return nil, artifactFailure("repository_error", "unsafe opaque index lock")
 	}
-	if syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if hostfs.Flock(fd, hostfs.LOCK_EX|hostfs.LOCK_NB) != nil {
 		return nil, artifactFailure("concurrent_update", "opaque index is busy")
 	}
-	defer syscall.Flock(fd, syscall.LOCK_UN)
+	defer hostfs.Flock(fd, hostfs.LOCK_UN)
 	prior, e := loadArtifactOpaqueIndex(copyCtx)
 	if e != nil {
 		return nil, e
@@ -1081,7 +1082,7 @@ func artifactImportBorrowObjects(ctx context.Context, common, stage string) (boo
 	// Only this disposable private stage gains an alternate. The receiver is
 	// untouched, and borrowed availability never adds accepted source refs.
 	path := filepath.Join(stage, "objects", "info", "alternates")
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, e := hostfs.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return false, failure()
 	}

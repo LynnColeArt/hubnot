@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hubnot/internal/artifact"
+	"hubnot/internal/hostfs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -145,7 +146,7 @@ func artifactStage(ctx context.Context, main string) (string, func(), error) {
 			return "", nil, artifactFailure("repository_error", "cannot prepare artifact quarantine")
 		}
 	}
-	dir, err := os.MkdirTemp(root, "txn-")
+	dir, err := hostfs.MkdirTemp(root, "txn-")
 	if err != nil {
 		return "", nil, artifactFailure("repository_error", "cannot create artifact quarantine")
 	}

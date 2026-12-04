@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hubnot/internal/hostfs"
+	"hubnot/internal/processowner"
 	"io"
 	"os"
 	"os/exec"
@@ -73,13 +75,13 @@ func (s *EnablementStore) slotFile(index int) (*os.File, error) {
 		return nil, err
 	}
 	path := filepath.Join(filepath.Dir(s.path), fmt.Sprintf("session-%d.lock", index))
-	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	fd, err := hostfs.Open(path, syscall.O_CREAT|syscall.O_RDWR|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, failure("repository_error", "cannot open session slot")
 	}
 	f := os.NewFile(uintptr(fd), "extension session slot")
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(f, 0600) {
 		f.Close()
 		return nil, failure("invalid_input", "unsafe session slot")
 	}
@@ -91,7 +93,7 @@ func (s *EnablementStore) acquireSlot(id slotIdentity) (*sessionSlot, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err = hostfs.Flock(int(f.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 			f.Close()
 			if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
 				continue
@@ -123,7 +125,7 @@ func (s *sessionSlot) close(verified bool) {
 			s.identity.Cleanup = "failed"
 		}
 		_ = writeOwner(s.file, s.identity)
-		_ = syscall.Flock(int(s.file.Fd()), syscall.LOCK_UN)
+		_ = hostfs.Flock(int(s.file.Fd()), hostfs.LOCK_UN)
 		_ = s.file.Close()
 	})
 }
@@ -139,7 +141,7 @@ func (s *EnablementStore) WaitRetired(ctx context.Context, registrationID, curre
 			if err != nil {
 				return nil, err
 			}
-			err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			err = hostfs.Flock(int(f.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB)
 			if err == nil {
 				info, _ := f.Stat()
 				if info != nil && info.Size() > 0 {
@@ -153,7 +155,7 @@ func (s *EnablementStore) WaitRetired(ctx context.Context, registrationID, curre
 						return nil, failure("repository_error", "prior owner did not verify child cleanup")
 					}
 				}
-				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				_ = hostfs.Flock(int(f.Fd()), hostfs.LOCK_UN)
 				f.Close()
 				continue
 			}
@@ -194,6 +196,7 @@ func (s *EnablementStore) WaitRetired(ctx context.Context, registrationID, curre
 // only the bounded byte count influences the public session result.
 type childProcess struct {
 	command       *exec.Cmd
+	owner         *processowner.Group
 	input, output *os.File
 	done          chan struct{}
 	stderrDone    chan struct{}
@@ -207,7 +210,16 @@ type childProcess struct {
 func startChild(r Registration, directory string) (*childProcess, error) {
 	cmd := exec.Command(r.Executable, r.Argv...)
 	cmd.Dir = directory
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	owner, err := processowner.Prepare(cmd)
+	if err != nil {
+		return nil, failure("unavailable_module", "cannot own module process")
+	}
+	started := false
+	defer func() {
+		if !started {
+			owner.Close()
+		}
+	}()
 	inputRead, input, err := os.Pipe()
 	if err != nil {
 		return nil, failure("unavailable_module", "cannot create module input")
@@ -229,8 +241,8 @@ func startChild(r Registration, directory string) (*childProcess, error) {
 	cmd.Stdin = inputRead
 	cmd.Stdout = outputWrite
 	cmd.Stderr = stderrWrite
-	p := &childProcess{command: cmd, input: input, output: output, done: make(chan struct{}), stderrDone: make(chan struct{}), overflow: make(chan struct{})}
-	err = cmd.Start()
+	p := &childProcess{command: cmd, owner: owner, input: input, output: output, done: make(chan struct{}), stderrDone: make(chan struct{}), overflow: make(chan struct{})}
+	err = owner.Start()
 	inputRead.Close()
 	outputWrite.Close()
 	stderrWrite.Close()
@@ -260,6 +272,7 @@ func startChild(r Registration, directory string) (*childProcess, error) {
 			}
 		}
 	}()
+	started = true
 	go func() { p.err = cmd.Wait(); close(p.done) }()
 	return p, nil
 }
@@ -270,12 +283,8 @@ func (p *childProcess) close() error {
 		_ = p.output.Close()
 		// Signal only the group created by this handle, including descendants after
 		// the leader exits. No process identity is accepted from private metadata.
-		_ = syscall.Kill(-p.command.Process.Pid, syscall.SIGTERM)
-		grace := time.Now().Add(TerminateGrace)
-		for syscall.Kill(-p.command.Process.Pid, 0) == nil && time.Now().Before(grace) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		_ = syscall.Kill(-p.command.Process.Pid, syscall.SIGKILL)
+		p.owner.Terminate(TerminateGrace)
+		defer p.owner.Close()
 
 		deadline, deadlineCancel := context.WithTimeout(context.Background(), ExitBudget-TerminateGrace)
 		defer deadlineCancel()
@@ -314,27 +323,27 @@ func registrationOwnerDirectory(registrationID string) (string, error) {
 		return "", err
 	}
 	directory := filepath.Join(filepath.Dir(registry), "owners-"+registrationID[7:])
-	if err = os.Mkdir(directory, 0700); err != nil && !os.IsExist(err) {
+	if err = hostfs.Mkdir(directory, 0700); err != nil && !os.IsExist(err) {
 		return "", failure("repository_error", "cannot create registration ownership directory")
 	}
 	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !hostfs.PrivatePath(directory, 0700) {
 		return "", failure("invalid_input", "unsafe registration ownership directory")
 	}
 	return directory, nil
 }
 func privateOwnerFile(path string, create ...bool) (*os.File, error) {
-	flags := syscall.O_RDWR | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	flags := syscall.O_RDWR | hostfs.O_NOFOLLOW | hostfs.O_NONBLOCK
 	if len(create) == 0 || create[0] {
 		flags |= syscall.O_CREAT
 	}
-	fd, err := syscall.Open(path, flags, 0600)
+	fd, err := hostfs.Open(path, flags, 0600)
 	if err != nil {
 		return nil, failure("repository_error", "cannot open registration ownership")
 	}
 	file := os.NewFile(uintptr(fd), "registration ownership")
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(file, 0600) {
 		file.Close()
 		return nil, failure("invalid_input", "unsafe registration ownership")
 	}
@@ -345,7 +354,7 @@ func lockOwnerControl(directory string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = hostfs.Flock(int(file.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		file.Close()
 		return nil, failure("repository_error", "registration lifecycle is busy")
 	}
@@ -387,7 +396,7 @@ func acquireRegistrationOwner(id slotIdentity) (*registrationOwner, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = hostfs.Flock(int(file.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB); err != nil {
 		file.Close()
 		return nil, failure("repository_error", "session ownership collision")
 	}
@@ -403,13 +412,13 @@ func (owner *registrationOwner) check() error {
 	if err := safepath.CheckDir(filepath.Dir(owner.control), false); err != nil {
 		return failure("invalid_input", "unsafe registration ownership directory")
 	}
-	fd, err := syscall.Open(owner.control, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, err := hostfs.Open(owner.control, syscall.O_RDONLY|hostfs.O_NOFOLLOW|hostfs.O_NONBLOCK, 0)
 	if err != nil {
 		return failure("repository_error", "registration lifecycle is unavailable")
 	}
 	file := os.NewFile(uintptr(fd), "registration lifecycle")
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || !hostfs.PrivateFile(file, 0600) {
 		file.Close()
 		return failure("invalid_input", "unsafe registration lifecycle")
 	}
@@ -432,7 +441,7 @@ func (owner *registrationOwner) close(verified bool) {
 		owner.identity.Cleanup = "failed"
 		_ = writeOwner(owner.file, owner.identity)
 	}
-	_ = syscall.Flock(int(owner.file.Fd()), syscall.LOCK_UN)
+	_ = hostfs.Flock(int(owner.file.Fd()), hostfs.LOCK_UN)
 	_ = owner.file.Close()
 }
 
@@ -481,7 +490,7 @@ func RetireRegistration(ctx context.Context, registrationID string) ([]string, e
 				}
 				return nil, err
 			}
-			err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			err = hostfs.Flock(int(file.Fd()), hostfs.LOCK_EX|hostfs.LOCK_NB)
 			if err == nil {
 				id, e := readOwner(file)
 				if e != nil || id.RegistrationID != registrationID || id.SessionID != name[:32] || id.Cleanup != "verified" {

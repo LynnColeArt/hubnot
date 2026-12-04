@@ -163,7 +163,7 @@ compacted.
 
 ## Build and verify
 
-Building from source requires Go 1.26 or newer and Git 2.x. Docker and Python
+Building from source requires Go 1.26.11 or newer and Git 2.x. Docker and Python
 are not required for the following build and test commands.
 
 ```sh
@@ -765,3 +765,13 @@ promise global erasure from every replica.
 ## License
 
 Hubnot is licensed under the [MIT License](LICENSE).
+
+
+### Next-release Windows candidates
+
+The development source adds opt-in Windows AMD64 ZIP packages, native NTFS ACL
+checks and process ownership, Linux interrupted-migration recovery, atomic native
+fact publication, and a patched Go 1.26.11 compiler baseline. These changes are
+absent from the frozen beta.3 downloads above. See the [release audit](docs/release-audit-2026-12-03.md)
+and [Windows qualification scope](docs/platform-qualification.md#windows-amd64-candidate-track-december-2026).
+Packaging a candidate does not publish it or transfer older qualification to it.

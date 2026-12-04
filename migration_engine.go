@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hubnot/internal/hostfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,12 +47,12 @@ func PrepareMigration(ctx context.Context, dir string, s migration.Snapshot, sou
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	if e = os.Mkdir(filepath.Join(dir, "blobs"), 0700); e != nil {
+	if e = hostfs.Mkdir(filepath.Join(dir, "blobs"), 0700); e != nil {
 		return nil, e
 	}
 	// Reuse canonical archive verification as an immutable spool, then copy only
 	// declared digests. Source adapters and source repositories need not survive.
-	archive, e := os.CreateTemp(dir, "snapshot-")
+	archive, e := hostfs.CreateTemp(dir, "snapshot-")
 	if e != nil {
 		return nil, e
 	}
@@ -72,7 +73,7 @@ func PrepareMigration(ctx context.Context, dir string, s migration.Snapshot, sou
 		if e != nil {
 			return nil, e
 		}
-		f, e := os.OpenFile(filepath.Join(dir, "blobs", b.Digest[7:]), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		f, e := hostfs.OpenFile(filepath.Join(dir, "blobs", b.Digest[7:]), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil {
 			r.Close()
 			return nil, e
@@ -186,7 +187,7 @@ func (b migrationDiskBlobs) Open(ctx context.Context, d string) (io.ReadCloser, 
 			if e != nil {
 				return nil, e
 			}
-			if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() != v.Size {
+			if !st.Mode().IsRegular() || !hostfs.PrivatePath(file, 0600) || st.Size() != v.Size {
 				return nil, fmt.Errorf("unsafe immutable blob")
 			}
 			f, e := os.Open(file)

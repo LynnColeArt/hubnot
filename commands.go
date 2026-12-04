@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"hubnot/internal/gitpublish"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,7 +138,7 @@ func publishLocalFacts(remote string, verifiedActorHeads map[string]string) erro
 	if err != nil {
 		return replicationPhaseError(remote, "publication inspection")
 	}
-	args := []string{"push", "--atomic", remote}
+	snapshots := map[string]string{}
 	for _, line := range strings.Split(raw, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -155,14 +156,16 @@ func publishLocalFacts(remote string, verifiedActorHeads map[string]string) erro
 				return replicationPhaseError(remote, "memory publication inspection")
 			}
 		}
-		args = append(args, oid+":"+ref)
+		snapshots[ref] = oid
 	}
-	if len(args) == 3 {
-		return nil
+	directory, err := os.Getwd()
+	if err != nil {
+		return replicationPhaseError(remote, "publication inspection")
 	}
-	if _, err := gitOutput(args...); err != nil {
+	if err := gitpublish.Push(directory, remote, snapshots); err != nil {
 		return replicationPhaseError(remote, "atomic fact publication")
 	}
+
 	return nil
 }
 

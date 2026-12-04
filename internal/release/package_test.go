@@ -274,7 +274,7 @@ func TestPackageRefusalsPreserveOutput(t *testing.T) {
 	}{
 		{"version", func(o *release.Options) { o.Version = "1.2;bad" }},
 		{"leading-v", func(o *release.Options) { o.Version = "v1.2.3" }},
-		{"target", func(o *release.Options) { o.Targets = []string{"windows/amd64"} }},
+		{"target", func(o *release.Options) { o.Targets = []string{"windows/arm64"} }},
 		{"duplicate-target", func(o *release.Options) { o.Targets = []string{"linux/amd64", "linux/amd64"} }},
 		{"variant", func(o *release.Options) { o.Variants = []string{"nogithub"} }},
 		{"duplicate-variant", func(o *release.Options) { o.Variants = []string{"standard", "standard"} }},
