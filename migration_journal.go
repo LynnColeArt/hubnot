@@ -87,17 +87,6 @@ func migrationInitKey(dir string) error {
 	}
 	return os.WriteFile(filepath.Join(dir, "key"), key, 0600)
 }
-func migrationLock(dir string) (func(), error) {
-	if e := migrationPrivateDir(dir); e != nil {
-		return nil, e
-	}
-	p := filepath.Join(dir, "apply.lock")
-	f, e := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if e != nil {
-		return nil, fmt.Errorf("migration busy or interrupted lock needs manual recovery: %w", e)
-	}
-	return func() { _ = f.Close(); _ = os.Remove(p) }, nil
-}
 
 func migrationNoLinks(path string) error {
 	return safepath.CheckDir(path, false)

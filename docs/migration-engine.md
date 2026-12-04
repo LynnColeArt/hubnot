@@ -232,3 +232,21 @@ are removed from that child so libcurl cannot consult an unrelated `.netrc` or
 store regression proves unauthenticated private access does not consult/send
 that marker, explicit supplied authorization still works, and outer files and
 parent environment remain unchanged. Certificate verification remains enabled.
+
+## Interrupted Linux processes
+
+New Linux sessions use an exclusive kernel lock on a persistent `apply.lock`
+inode. The kernel releases ownership when the process exits, including abrupt
+termination. Resume the original saved session with the ordinary
+`hn migrate resume --session DIRECTORY --confirm-apply` command and the same
+actor and destination configuration. Resume authenticates the saved plan,
+progress and blobs, rechecks destination guards, and reconciles in-flight writes;
+an uncertain or divergent write never authorizes another create.
+
+An active owner returns the stable `migration_busy` error code. An unknown lock
+format, an empty legacy lock, or unverifiable ownership returns
+`recovery_required`. These diagnostics contain no session path. Do not delete or
+replace lock files: doing so could allow two writers to own different inodes.
+Legacy interrupted sessions require operator investigation; this release does
+not automatically take ownership of them. Automatic interrupted-process lock
+recovery is Linux-only. macOS retains its conservative refusal behavior.
