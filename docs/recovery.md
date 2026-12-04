@@ -237,3 +237,12 @@ copy it to a new destination, or blindly replay it as a fresh operation. Follow
 that operation's explicit inspection/reconciliation procedure; refuse to create
 a duplicate while the prior external outcome remains uncertain. More detailed
 interruption journeys are tracked separately in this beta mission.
+
+### Atomic fact publication
+
+`hn sync` publishes its exact actor, proposal-code and memory ref snapshots in
+one `git push --atomic` transaction. A refused update leaves the advertisement
+unchanged. The remote must support Git atomic pushes; unsupported transports
+fail without falling back to sequential publication. Correct the remote conflict
+or transport configuration, then repeat ordinary sync. Signed dependency and
+ancestry validation remain required on every receiver.

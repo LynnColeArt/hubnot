@@ -130,38 +130,38 @@ func cmdSync(args []string) error {
 }
 
 func publishLocalFacts(remote string, verifiedActorHeads map[string]string) error {
-	actorRefs, err := gitText("for-each-ref", "--format=%(refname)", "refs/hn/actors")
+	// Publish exact snapshots of every dependency in one reference transaction.
+	// A receiver can observe the old advertisement or the complete new one.
+	// Unsupported atomic transports fail closed; never retry with partial pushes.
+	raw, err := gitText("for-each-ref", "--format=%(refname) %(objectname)", "refs/hn/actors", "refs/hn/proposals", memoryRefPrefix)
 	if err != nil {
-		return replicationPhaseError(remote, "actor publication inspection")
+		return replicationPhaseError(remote, "publication inspection")
 	}
-	for _, ref := range strings.Fields(actorRefs) {
-		if actorPublicationCovered(ref, verifiedActorHeads[ref]) {
+	args := []string{"push", "--atomic", remote}
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
-		if _, err := gitOutput("push", remote, ref+":"+ref); err != nil {
-			return replicationPhaseError(remote, "actor publication")
+		if len(fields) != 2 {
+			return replicationPhaseError(remote, "publication inspection")
 		}
-	}
-	proposalRefs, err := gitText("for-each-ref", "--format=%(refname)", "refs/hn/proposals")
-	if err != nil {
-		return replicationPhaseError(remote, "proposal publication inspection")
-	}
-	for _, ref := range strings.Fields(proposalRefs) {
-		if _, err := gitOutput("push", remote, ref+":"+ref); err != nil {
-			return replicationPhaseError(remote, "proposal publication")
+		ref, oid := fields[0], fields[1]
+		if strings.HasPrefix(ref, "refs/hn/actors/") && actorPublicationCovered(ref, verifiedActorHeads[ref]) {
+			continue
 		}
-	}
-	memoryRefs, err := gitText("for-each-ref", "--format=%(refname)", memoryRefPrefix)
-	if err != nil {
-		return replicationPhaseError(remote, "memory publication inspection")
-	}
-	for _, ref := range strings.Fields(memoryRefs) {
-		if _, _, ok := parseMemoryRef(ref); !ok {
-			return replicationPhaseError(remote, "memory publication inspection")
+		if strings.HasPrefix(ref, memoryRefPrefix) {
+			if _, _, ok := parseMemoryRef(ref); !ok {
+				return replicationPhaseError(remote, "memory publication inspection")
+			}
 		}
-		if _, err := gitOutput("push", remote, ref+":"+ref); err != nil {
-			return replicationPhaseError(remote, "memory publication")
-		}
+		args = append(args, oid+":"+ref)
+	}
+	if len(args) == 3 {
+		return nil
+	}
+	if _, err := gitOutput(args...); err != nil {
+		return replicationPhaseError(remote, "atomic fact publication")
 	}
 	return nil
 }
