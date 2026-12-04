@@ -2,6 +2,7 @@ package gitpublish
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -9,10 +10,13 @@ import (
 )
 
 func TestAtomicPublicationBeyondWindowsArgumentLimit(t *testing.T) {
-	repo, remote := t.TempDir(), filepath.Join(t.TempDir(), "remote.git")
+	repo, remote := filepath.Join(t.TempDir(), strings.Repeat("long-path-", 5)), filepath.Join(t.TempDir(), "remote.git")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
 	run := func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command("git", append([]string{"-c", "core.longpaths=true"}, args...)...)
 		cmd.Dir = repo
 		out, e := cmd.CombinedOutput()
 		if e != nil {
@@ -30,11 +34,12 @@ func TestAtomicPublicationBeyondWindowsArgumentLimit(t *testing.T) {
 	for i := range 400 {
 		refs[fmt.Sprintf("refs/hn/proposals/%064x", i)] = head
 	}
+	refs[fmt.Sprintf("refs/hn/memory/%064x/%064x", 1, 2)] = head
 	if e := Push(repo, "origin", refs); e != nil {
 		t.Fatal(e)
 	}
 	advertised := run("ls-remote", "--refs", "origin")
-	if len(strings.Split(advertised, "\n")) != 400 || strings.Contains(advertised, "publication-snapshots") {
+	if len(strings.Split(advertised, "\n")) != 401 || strings.Contains(advertised, "publication-snapshots") {
 		t.Fatal("incorrect destination advertisement")
 	}
 	if after := run("for-each-ref", "--format=%(refname) %(objectname)"); after != before {

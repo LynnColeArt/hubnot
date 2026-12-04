@@ -7,11 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strings"
 )
 
 func git(repository, input string, args ...string) error {
+	// Git for Windows otherwise applies its legacy MAX_PATH limit to the
+	// temporary refs, even when Go and the underlying filesystem accept them.
+	if runtime.GOOS == "windows" {
+		args = append([]string{"-c", "core.longpaths=true"}, args...)
+	}
 	cmd := exec.Command("git", args...)
 	cmd.Dir = repository
 	cmd.Stdin = strings.NewReader(input)
