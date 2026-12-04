@@ -271,3 +271,22 @@ history; no large hosted corpus or cryptographic collision search is required.
 This verifies reviewed source builds and native protocol behavior. It does not
 certify published release assets, macOS signing, exhaustive stress/soak limits or
 operation-key recovery for these unkeyed writers.
+
+## Guarded maintainer rejection
+
+Before invoking `hn proposal maintain FULL_PROPOSAL --action reject --actor
+FULL_ACTOR --reason TEXT --json`, a client must discover
+`native.proposal-maintenance` with `version: 1` and `reject: true` through
+`hn capabilities --json`. A version-1 response without the marker does not
+permit guarded rejection. Unknown versions must also be refused; do not fall
+back to `hn decide --reject`.
+
+The selected identity must equal the confirmed actor and be a maintainer under
+this exact revision's signed base policy. A nonempty reason (up to 4096 bytes)
+is required. Rejection requires no approval or CI evidence. An identical retry
+returns the same signed decision receipt; a changed reason after rejection or
+a fresh rejection of a superseded revision is refused without signing a new
+decision. Decision subject, policy and actor remain full immutable identities.
+The proposal JSON `decisions.rejections` array attributes each reason to its
+signed decision and actor. Discovery-version enforcement belongs to the calling
+client; Hubnot does not accept a capability-response input from a client.

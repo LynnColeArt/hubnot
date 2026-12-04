@@ -63,7 +63,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.11'
           cache: false
       - name: Record native platform and normal temporary environment
         shell: bash
@@ -148,7 +148,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.11'
           cache: false
       - name: Build all eight packages once from committed source
         id: freeze
@@ -157,7 +157,7 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/candidate-evidence"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(go env GOVERSION)" = go1.26.4
+          test "$(go env GOVERSION)" = go1.26.11
           git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/candidate-evidence/source.txt"
           go version > "$RUNNER_TEMP/candidate-evidence/compiler.txt"
           go env GOMOD >> "$RUNNER_TEMP/candidate-evidence/source.txt"
@@ -241,7 +241,7 @@ jobs:
           unzip -p "$RUNNER_TEMP/candidate.zip" PROVENANCE.json > "$evidence/PROVENANCE.json"
           unzip -p "$RUNNER_TEMP/candidate.zip" SHA256SUMS > "$evidence/SHA256SUMS"
           test "$(sha256sum "$evidence/PROVENANCE.json" | cut -d ' ' -f1)" = "$REUSE_PROVENANCE"
-          jq -e --arg source "$REUSE_SOURCE" --arg tree "$tree" --arg version "$CANDIDATE_VERSION" '.schema == "hn.release/1" and .source_commit == $source and .source_tree == $tree and .version == $version and .compiler == "go1.26.4" and (.assets | length == 9)' "$evidence/PROVENANCE.json"
+          jq -e --arg source "$REUSE_SOURCE" --arg tree "$tree" --arg version "$CANDIDATE_VERSION" '.schema == "hn.release/1" and .source_commit == $source and .source_tree == $tree and .version == $version and .compiler == "go1.26.11" and (.assets | length == 9)' "$evidence/PROVENANCE.json"
           awk 'NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ {exit 1}' "$evidence/SHA256SUMS"
           grep -v '^SHA256SUMS$' "$evidence/expected-members.txt" > "$evidence/expected-checksums.txt"
           awk '{print $2}' "$evidence/SHA256SUMS" | sort > "$evidence/actual-checksums.txt"
@@ -287,7 +287,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.11'
           cache: false
       - uses: actions/download-artifact@v4
         with:
@@ -329,7 +329,7 @@ jobs:
           test "$(go env GOOS)/$(go env GOARCH)" = "$EXPECTED_TARGET"
           test "$(git rev-parse HEAD)" = "$FROZEN_SOURCE"
           test "$(git rev-parse HEAD^{tree})" = "$FROZEN_TREE"
-          test "$(go env GOVERSION)" = go1.26.4
+          test "$(go env GOVERSION)" = go1.26.11
           cd "$RUNNER_TEMP/candidate"
           test "$(shasum -a 256 PROVENANCE.json | cut -d ' ' -f1)" = "$FROZEN_PROVENANCE"
           shasum -a 256 -c SHA256SUMS | tee "$RUNNER_TEMP/native-evidence/transport-checksums.log"
@@ -348,7 +348,7 @@ jobs:
           set -euo pipefail
           trap 'result=$?; printf "exit=%s\n" "$result" > "$RUNNER_TEMP/native-evidence/bundle.exit"; date -u > "$RUNNER_TEMP/native-evidence/bundle.finished"' EXIT
           date -u > "$RUNNER_TEMP/native-evidence/bundle.started"
-          go test -race -count=1 -timeout=5m -v -run '^(TestBetaPlatformCandidateBundle|TestBetaPlatformPackageInstallAndRuntime)$' . -args -hn-package-dir "$RUNNER_TEMP/unpacked" -hn-package-bundle "$RUNNER_TEMP/candidate" -hn-package-version "$CANDIDATE_VERSION" -hn-package-compiler go1.26.4 2>&1 | tee "$RUNNER_TEMP/native-evidence/bundle.log"
+          go test -race -count=1 -timeout=5m -v -run '^(TestBetaPlatformCandidateBundle|TestBetaPlatformPackageInstallAndRuntime)$' . -args -hn-package-dir "$RUNNER_TEMP/unpacked" -hn-package-bundle "$RUNNER_TEMP/candidate" -hn-package-version "$CANDIDATE_VERSION" -hn-package-compiler go1.26.11 2>&1 | tee "$RUNNER_TEMP/native-evidence/bundle.log"
       - name: Bounded exact-package collaboration and recovery smoke
         if: steps.package-preflight.outcome == 'success'
         shell: bash
@@ -356,7 +356,7 @@ jobs:
           HN_PORTABLE_TEST_TRANSCRIPTS: ${{ runner.temp }}/native-evidence/processes
         run: |
           set -euo pipefail
-          go test -race -count=1 -timeout=3m -v -run '^(TestPortableCollaborationIntegratedPublicVariants|TestBetaReleasedWriterCompatibility|TestBetaRecoveryJourneys)$' . -args -hn-package-dir "$RUNNER_TEMP/unpacked" -hn-package-version "$CANDIDATE_VERSION" -hn-package-compiler go1.26.4 2>&1 | tee "$RUNNER_TEMP/native-evidence/smoke.log"
+          go test -race -count=1 -timeout=3m -v -run '^(TestPortableCollaborationIntegratedPublicVariants|TestBetaReleasedWriterCompatibility|TestBetaRecoveryJourneys)$' . -args -hn-package-dir "$RUNNER_TEMP/unpacked" -hn-package-version "$CANDIDATE_VERSION" -hn-package-compiler go1.26.11 2>&1 | tee "$RUNNER_TEMP/native-evidence/smoke.log"
       - name: Verify immutable source and preserve evidence
         if: always()
         shell: bash

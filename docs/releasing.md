@@ -178,3 +178,13 @@ Apple notarization and runtime qualification are separate operations. No command
 here publishes a release, changes tags or modifies project policy. Published
 `v0.0.1-dev`, its assets and its historical Python packaging asset remain
 unchanged; use this Go command prospectively for subsequent releases.
+
+## Current compiler security baseline
+
+New release candidates require Go 1.26.11 or newer. The December 2026 source
+vulnerability scan found reachable standard-library advisories in Go 1.26.4,
+including GO-2026-4970 (`os.Root` traversal). Current CI pins Go 1.26.11, and
+`go.mod` records the patched minimum. Historical compiler values in published
+provenance and reproduction instructions remain historical inputs. Use the
+historical source/workflow when reproducing old assets; current qualification
+workflows build and reuse candidates from the new compiler baseline.
