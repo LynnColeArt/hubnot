@@ -564,7 +564,7 @@ func installation(version, target, variant string) []byte {
 	platform := ""
 	if strings.HasPrefix(target, "windows/") {
 		executable = "hn.exe"
-		platform = "Windows 10 or Windows Server 2016 and newer, NTFS, and Git for Windows are required.\nPrivate state permits only the owner, SYSTEM and Administrators.\nSandbox execution is unavailable; host pipelines require explicit unsafe-host opt-in.\nFrame inspection on Windows accepts regular input files only.\n"
+		platform = "Windows 10 or Windows Server 2016 and newer, NTFS, and Git for Windows are required.\nPrivate state permits only the owner, SYSTEM and Administrators.\nEnable core.longpaths in deeply nested repositories and local bare receivers; see docs/platform-qualification.md.\nSandbox execution is unavailable; host pipelines require explicit unsafe-host opt-in.\nFrame inspection on Windows accepts regular input files only.\n"
 	}
 	return []byte(fmt.Sprintf("# Install Hubnot %s\n\nTarget: %s. Variant: %s.\n\nInstall %s in a directory on PATH. Git 2.x is required.\nRun `%s version` to check the version. Documentation is in README.md and docs/.\n%sNative-only excludes all network adapters; standard includes installed adapters.\nThese executables are unsigned. Cross-compilation alone does not establish\nruntime qualification; consult the exact release verification evidence.\n", version, target, variant, executable, executable, platform))
 }

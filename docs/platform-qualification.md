@@ -451,3 +451,13 @@ The Windows workflow separately builds, checksum-verifies and exercises both
 exact package variants on `windows-2025`. Record its actual run result before
 claiming hosted Windows qualification. Linux and macOS evidence does not imply a
 Windows result, and Windows VM evidence does not imply macOS qualification.
+
+For deeply nested Windows repository paths, enable `core.longpaths` in each
+repository and in any local bare receiving repository (`git config core.longpaths
+true`, or `git --git-dir=PATH config core.longpaths true`). This is a receiving
+Git configuration requirement: a publisher cannot change a server's filesystem
+policy. The publication helper enables long paths for its own private snapshot
+operations; an unprepared receiver still refuses atomically. Native test fixtures
+configure their disposable receiver explicitly rather than assuming the runner's
+global Git profile. Use a short checkout path where other Windows tools retain
+legacy path limits.

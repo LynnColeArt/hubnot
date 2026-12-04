@@ -10,7 +10,7 @@ import (
 )
 
 func TestAtomicPublicationBeyondWindowsArgumentLimit(t *testing.T) {
-	repo, remote := filepath.Join(t.TempDir(), strings.Repeat("long-path-", 5)), filepath.Join(t.TempDir(), "remote.git")
+	repo, remote := filepath.Join(t.TempDir(), strings.Repeat("long-path-", 5)), filepath.Join(t.TempDir(), strings.Repeat("remote-path-", 5), "remote.git")
 	if err := os.Mkdir(repo, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +27,7 @@ func TestAtomicPublicationBeyondWindowsArgumentLimit(t *testing.T) {
 	run("init", "--quiet", "--initial-branch=main")
 	run("-c", "user.name=Fixture", "-c", "user.email=fixture@hn.invalid", "commit", "--allow-empty", "-qm", "Initial")
 	run("init", "--bare", "--quiet", remote)
+	run("--git-dir="+remote, "config", "core.longpaths", "true")
 	run("remote", "add", "origin", remote)
 	before := run("for-each-ref", "--format=%(refname) %(objectname)")
 	head := run("rev-parse", "HEAD")

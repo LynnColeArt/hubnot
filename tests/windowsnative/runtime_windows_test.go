@@ -98,6 +98,7 @@ func TestWindowsPublicLifecycle(t *testing.T) {
 	}
 	hn := func(ok bool, args ...string) []byte { t.Helper(); return command(ok, binary, args...) }
 	git("init", "--quiet", "--initial-branch=main")
+	git("config", "core.longpaths", "true")
 	git("config", "user.name", "Windows fixture")
 	git("config", "user.email", "windows@hn.invalid")
 	git("commit", "--allow-empty", "-qm", "Initial")
@@ -203,6 +204,7 @@ func TestWindowsPublicLifecycle(t *testing.T) {
 	// A second clone receives the signed facts through real Git for Windows.
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	git("init", "--bare", "--quiet", remote)
+	git("--git-dir="+remote, "config", "core.longpaths", "true")
 	git("remote", "add", "origin", remote)
 	hn(true, "sync", "origin")
 	if !strings.Contains(git("ls-remote", "--refs", "origin"), "refs/hn/actors/"+actor) {
