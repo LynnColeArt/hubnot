@@ -433,6 +433,9 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 				break
 			}
 			if dependency != nil {
+				if selection.All && dependency.Reason == "proposal code ref is absent" {
+					dependency.Recovery = "publication may be in progress; retry ordinary sync with the same saved selection after publication completes; if it persists, ask the publisher to restore the exact proposal code ref"
+				}
 				markReplicationDependency(outcome, *dependency)
 				break
 			}

@@ -250,3 +250,21 @@ unchanged. The remote must support Git atomic pushes; unsupported transports
 fail without falling back to sequential publication. Correct the remote conflict
 or transport configuration, then repeat ordinary sync. Signed dependency and
 ancestry validation remain required on every receiver.
+
+Atomic push guarantees all-or-nothing update success, not a consistent concurrent
+read on every Git ref backend. Git's traditional `files` backend can expose
+intermediate ref states while committing a transaction. See the
+[Git backend limitations](https://git-scm.com/docs/BreakingChanges) and
+[atomic-push contract](https://git-scm.com/docs/git-push).
+
+If `--all` selection sees an actor's signed proposal while its code ref is absent,
+Hubnot still refuses that history as `dependency-missing`. The recovery diagnostic
+says publication may be in progress. After the publisher finishes, repeat
+`hn sync REMOTE` with the same saved selection. Do not add an exact proposal
+selector, sign a new acceptance, or relax dependency validation merely to bypass
+this incomplete advertisement. If retry still fails, ask the publisher to inspect
+and restore the exact signed code dependency; absence alone proves neither an
+in-progress publication nor corruption. Exact-selection recovery remains explicit
+when the dependency was not selected. A consistent server-side advertisement
+requires a backend/reader arrangement that provides it, such as reftable; this
+client does not migrate a server's ref storage or claim that guarantee for it.

@@ -9,7 +9,7 @@ signing or changing authority during this audit.
 | Issue | Disposition for the new candidate |
 | --- | --- |
 | #49 interrupted migration | Linux kernel-lock recovery added. Abrupt process exit after real signed native/code refs were promoted is tested, followed by exact resume and idempotent retry. Divergent refs and authenticated progress tampering are refused. Legacy ambiguous locks remain a conservative operator case. |
-| #46 partial publication | Actor, proposal-code and memory snapshots now publish through one atomic Git ref transaction. A refused update or unsupported atomic transport changes no advertisement. |
+| #46 partial publication | All-or-nothing push updates remove separate dependency pushes. Git files-backend concurrent readers can still see intermediate states, so consistent advertisement remains a server/backend limitation. Public sync refuses missing signed code, explains possible in-progress publication, and recovers with the same saved selection. Do not close this as a universal atomic-reader guarantee. |
 | #50 guarded rejection | Existing rejection implementation included with signed CLI regression coverage and native Windows exercise. |
 | #52/#53 factory review/rework | Review findings checked. Producer capability marker and guarded rejection paths are covered; unknown/older capability-version refusal belongs to the calling client, which must never infer a legacy `decide` fallback. The consumer contract now states this boundary explicitly. |
 | #48 Windows track | Real compile failures resolved; ZIP packaging and native ACL/lock/process/CLI tests added. Exact package and hosted run evidence remain distinct from development-byte observations. |

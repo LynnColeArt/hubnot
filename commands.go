@@ -132,7 +132,7 @@ func cmdSync(args []string) error {
 
 func publishLocalFacts(remote string, verifiedActorHeads map[string]string) error {
 	// Publish exact snapshots of every dependency in one reference transaction.
-	// A receiver can observe the old advertisement or the complete new one.
+	// Git guarantees all-or-nothing update success, not snapshot reads on every backend.
 	// Unsupported atomic transports fail closed; never retry with partial pushes.
 	raw, err := gitText("for-each-ref", "--format=%(refname) %(objectname)", "refs/hn/actors", "refs/hn/proposals", memoryRefPrefix)
 	if err != nil {

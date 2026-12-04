@@ -16,7 +16,7 @@ experimental. Beta prerelease publication does not by itself adopt the full
   legacy/ambiguous, tampered and divergent states fail closed.
 - Guarded rejection regression coverage for signed exact-revision decisions,
   actor/maintainer checks, lost-response retries and stale revisions.
-- Atomic actor/proposal-code/memory publication prevents partial ref advertisements.
+- Atomic actor/proposal-code/memory push updates fail together; incomplete concurrent advertisements retain signed dependency checks and explicit saved-selection recovery.
 - New candidate builds require Go 1.26.11; the older compiler produced standard
   library vulnerability findings. Historical assets remain immutable.
 
