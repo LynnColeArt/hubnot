@@ -2451,6 +2451,9 @@ func nativeClosurePeerInstall(t *testing.T, f *wp25PublicCountFixture, head, mod
 			t.Fatal("real truncation must target retained BODY only")
 		}
 		oid := ids[0]
+		if objects[oid]["size"].(int) == 0 {
+			t.Fatal("real truncation target must contain nonempty object data", oid)
+		}
 		objectDir := filepath.Join(f.repo, ".git", "objects", oid[:2])
 		_, dirErr := os.Stat(objectDir)
 		if dirErr != nil && !os.IsNotExist(dirErr) {
@@ -3369,7 +3372,19 @@ func nativeClosureRegisterFixture(t *testing.T, binary string) (*wp25PublicCount
 	if err = os.WriteFile(filepath.Join(f.repo, ".hn", "policy.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.git(nil, "add", ".hn/policy.json")
+	// The empty tree sorts before some randomly generated fixture objects. Git
+	// can accept that zero-byte object despite a truncated zlib checksum. Keep
+	// a known nonempty blob before it so the real-failure control stays fatal.
+	probe := []byte("native retained truncation probe 3\n")
+	if err = os.WriteFile(filepath.Join(f.repo, "retained-fault-probe"), probe, 0600); err != nil {
+		t.Fatal(err)
+	}
+	probeOID := f.git(bytes.NewReader(probe), "hash-object", "--stdin")
+	emptyTree := f.git(bytes.NewReader(nil), "hash-object", "-t", "tree", "--stdin")
+	if probeOID >= emptyTree {
+		t.Fatal("nonempty corruption probe must precede the empty tree", probeOID, emptyTree)
+	}
+	f.git(nil, "add", ".hn/policy.json", "retained-fault-probe")
 	f.git(nil, "-c", "user.name=Native retained fixture", "-c", "user.email=fixture@hn.invalid", "commit", "-qm", "explicit retained policy")
 	authority := wp25PublicGraphAuthority{f.git(nil, "rev-parse", "HEAD"), wp25NativeDigest(raw)}
 	wp25PublicCountCall(t, f, "native-register-setup-authority", false, true, time.Minute, "contribution", "authority", "set", "--ref", "refs/heads/main", "--expect", "absent")
