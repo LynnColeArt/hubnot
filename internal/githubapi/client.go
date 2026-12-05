@@ -389,6 +389,20 @@ func listPages[T any](ctx context.Context, c *Client, first *url.URL, valid func
 		}
 		rows = append(rows, pageRows...)
 		next, err := nextPage(headers.Values("Link"), &u, pageNumber)
+		if errors.Is(err, errPaginationEndpoint) && strings.Contains(strings.Join(headers.Values("Link"), ""), "/repositories/") {
+			// GitHub emits numeric repository aliases in Link headers. Resolve
+			// the explicitly selected repository identity before accepting one.
+			selector := strings.TrimPrefix(u.Path, c.base.Path+"/repos/")
+			parts := strings.SplitN(selector, "/", 3)
+			if selector != u.Path && len(parts) == 3 && validRepo(parts[0]+"/"+parts[1]) {
+				repo, lookupErr := c.GetRepository(ctx, parts[0]+"/"+parts[1])
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				alias := c.base.Path + "/repositories/" + strconv.FormatInt(repo.ID, 10) + "/" + parts[2]
+				next, err = nextPage(headers.Values("Link"), &u, pageNumber, alias)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -403,7 +417,9 @@ func listPages[T any](ctx context.Context, c *Client, first *url.URL, valid func
 	return nil, errors.New("GitHub listing page limit reached")
 }
 
-func nextPage(headers []string, current *url.URL, pageNumber int) (*url.URL, error) {
+var errPaginationEndpoint = errors.New("GitHub pagination cannot leave the requested endpoint")
+
+func nextPage(headers []string, current *url.URL, pageNumber int, aliases ...string) (*url.URL, error) {
 	var next *url.URL
 	for _, header := range headers {
 		for _, part := range strings.Split(header, ",") {
@@ -432,8 +448,12 @@ func nextPage(headers []string, current *url.URL, pageNumber int) (*url.URL, err
 				return nil, errors.New("invalid GitHub next page")
 			}
 			u = current.ResolveReference(u)
-			if u.Scheme != current.Scheme || !strings.EqualFold(u.Host, current.Host) || u.EscapedPath() != current.EscapedPath() {
-				return nil, errors.New("GitHub pagination cannot leave the requested endpoint")
+			allowedPath := u.EscapedPath() == current.EscapedPath()
+			for _, alias := range aliases {
+				allowedPath = allowedPath || u.EscapedPath() == alias
+			}
+			if u.Scheme != current.Scheme || !strings.EqualFold(u.Host, current.Host) || !allowedPath {
+				return nil, errPaginationEndpoint
 			}
 			query, err := url.ParseQuery(u.RawQuery)
 			expected := current.Query()
@@ -441,6 +461,8 @@ func nextPage(headers []string, current *url.URL, pageNumber int) (*url.URL, err
 			if err != nil || query.Encode() != expected.Encode() {
 				return nil, errors.New("GitHub pagination changed query or page sequence")
 			}
+			// Keep all actual requests on the caller's original endpoint.
+			u.Path, u.RawPath = current.Path, current.RawPath
 			next = u
 		}
 	}
