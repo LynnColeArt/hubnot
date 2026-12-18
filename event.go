@@ -62,6 +62,99 @@ type StoredEvent struct {
 	Payload     []byte
 	Signature   []byte
 	Attachments map[string][]byte
+	released    *releasedAttachments
+}
+
+// released is set when the verified attachment bytes were dropped to keep a
+// long history out of memory; Attachment reads them back on demand.
+type releasedAttachments struct {
+	gitDir string
+	sizes  map[string]int64
+}
+
+// releaseCollectedAttachments makes event loading drop verified attachment
+// bytes. Only the read-only list and status commands set it; every other path
+// keeps them on StoredEvent.Attachments.
+var releaseCollectedAttachments bool
+
+// releaseAttachmentsDuring turns the release on for one command and returns
+// the function that restores the previous setting, so an in-process caller
+// (tests, embedded use) never inherits it.
+func releaseAttachmentsDuring() func() {
+	previous := releaseCollectedAttachments
+	releaseCollectedAttachments = true
+	return func() { releaseCollectedAttachments = previous }
+}
+
+// withReleasedAttachments is the event with its attachment bytes dropped after
+// they were verified. Readers that need them ask Attachment, which reads and
+// verifies them again.
+func (s StoredEvent) withReleasedAttachments(gitDir string) StoredEvent {
+	if len(s.Attachments) == 0 || s.released != nil {
+		return s
+	}
+	s.released = &releasedAttachments{gitDir: gitDir, sizes: s.AttachmentSizes()}
+	s.Attachments = nil
+	return s
+}
+
+// AttachmentSizes is the size of each verified attachment, whether or not its
+// bytes are held.
+func (s StoredEvent) AttachmentSizes() map[string]int64 {
+	if s.released != nil {
+		return s.released.sizes
+	}
+	sizes := make(map[string]int64, len(s.Attachments))
+	for name, data := range s.Attachments {
+		sizes[name] = int64(len(data))
+	}
+	return sizes
+}
+
+// Attachment returns a verified attachment. An event that released its bytes
+// reads them from Git again and applies the checks of the original load: the
+// log digest of a run result, the audit pack and log of an audit fact, and the
+// size recorded then.
+func (s StoredEvent) Attachment(name string) ([]byte, bool, error) {
+	if data, ok := s.Attachments[name]; ok {
+		return data, true, nil
+	}
+	if s.released == nil {
+		return nil, false, nil
+	}
+	size, ok := s.released.sizes[name]
+	if !ok {
+		return nil, false, nil
+	}
+	read := make(map[string][]byte, len(s.released.sizes))
+	for held := range s.released.sizes {
+		// An audit fact is checked as a whole: its log is bound to the fact
+		// and the pack is validated with it. Any other kind has one blob.
+		if !isAuditKind(s.Event.Kind) && held != name {
+			continue
+		}
+		limit := int64(-1)
+		if isAuditKind(s.Event.Kind) {
+			limit = auditAttachmentLimit(held)
+		}
+		raw, err := readAttachmentAt(s.released.gitDir, s.Commit, held, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		read[held] = raw
+	}
+	switch {
+	case isAuditKind(s.Event.Kind):
+		if err := validateAuditAttachments(s.Event, read); err != nil {
+			return nil, false, err
+		}
+	case s.Event.Kind == "run.result" && eventID(read[name]) != s.Event.Log:
+		return nil, false, fmt.Errorf("run result %s log digest does not match", shortID(s.ID))
+	}
+	if int64(len(read[name])) != size {
+		return nil, false, fmt.Errorf("attachment %s of %s changed size after it was verified", name, shortID(s.ID))
+	}
+	return read[name], true, nil
 }
 
 func eventID(payload []byte) string {

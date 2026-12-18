@@ -376,6 +376,12 @@ func loadStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 			return nil, err
 		}
 	}
+	// Every attachment was verified above; the list, status and run reads need
+	// the verdict, not the megabytes of every log and audit pack.
+	if releaseCollectedAttachments {
+		slim := stored.withReleasedAttachments(gitDir)
+		stored = &slim
+	}
 	return stored, nil
 }
 
@@ -412,19 +418,7 @@ func readStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 			names = append(names, "log.txt")
 		}
 		for _, name := range names {
-			limit := int64(maxAuditPack)
-			if name == "log.txt" {
-				limit = maxRunLogSize
-			}
-			size, err := gitTextAt(gitDir, "cat-file", "-s", commit+":"+name)
-			if err != nil {
-				return nil, err
-			}
-			n, err := strconv.ParseInt(size, 10, 64)
-			if err != nil || n < 0 || n > limit {
-				return nil, fmt.Errorf("audit attachment %s exceeds bounds", name)
-			}
-			raw, err := gitOutputAt(gitDir, "show", commit+":"+name)
+			raw, err := readAttachmentAt(gitDir, commit, name, auditAttachmentLimit(name))
 			if err != nil {
 				return nil, err
 			}
@@ -445,6 +439,31 @@ func readStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 		attachments["log.txt"] = log
 	}
 	return &StoredEvent{ID: id, Commit: commit, Event: event, Payload: payload, Signature: signature, Attachments: attachments}, nil
+}
+
+// auditAttachmentLimit is the largest size an audit fact accepts for the named
+// attachment.
+func auditAttachmentLimit(name string) int64 {
+	if name == "log.txt" {
+		return maxRunLogSize
+	}
+	return maxAuditPack
+}
+
+// readAttachmentAt reads one blob of an event commit. A limit of zero or more
+// is checked against the blob's size before any of it is read.
+func readAttachmentAt(gitDir, commit, name string, limit int64) ([]byte, error) {
+	if limit >= 0 {
+		size, err := gitTextAt(gitDir, "cat-file", "-s", commit+":"+name)
+		if err != nil {
+			return nil, err
+		}
+		n, err := strconv.ParseInt(size, 10, 64)
+		if err != nil || n < 0 || n > limit {
+			return nil, fmt.Errorf("audit attachment %s exceeds bounds", name)
+		}
+	}
+	return gitOutputAt(gitDir, "show", commit+":"+name)
 }
 
 func loadActorEventsAt(gitDir, head string) ([]StoredEvent, error) {

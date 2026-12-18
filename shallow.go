@@ -462,6 +462,12 @@ func validateReplicationObjectIDs(transaction string, ids []string) error {
 	return nil
 }
 
+// loadReplicationTransactionRecords reads and validates every receipt but
+// returns them without their Outcomes. A receipt records one outcome per ref a
+// transaction examined, so on a clone that has synced for weeks the outcomes
+// are nearly all of a journal that holds millions of them, while the acceptance
+// state is built from each receipt's state, remote, promotions and object lists
+// alone. Each receipt's outcomes are decoded one at a time and released.
 func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionRecord, error) {
 	directory := replicationTransactionsPath(gitDir)
 	entries, exists, err := readReplicationStateDirectory(gitDir, directory)
@@ -481,10 +487,11 @@ func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionR
 		if err != nil {
 			return nil, fmt.Errorf("read replication transaction %s: %w", entry.Name(), err)
 		}
-		var record replicationTransactionRecord
-		if err := decodePrivateJSON(encoded, &record, "replication transaction "+entry.Name()); err != nil {
+		var summary replicationReceiptSummary
+		if err := decodePrivateJSON(encoded, &summary, "replication transaction "+entry.Name()); err != nil {
 			return nil, err
 		}
+		record := summary.replicationTransactionRecord
 		if !validReplicationTransactionID(record.ID) || entry.Name() != record.ID+".json" || !validReplicationRemote(record.Remote) {
 			return nil, fmt.Errorf("invalid replication transaction identity in %s", entry.Name())
 		}
@@ -1969,7 +1976,7 @@ func verifyShallowOperation(scope shallowVerificationScope) error {
 		if result.Event.Kind != "run.result" {
 			return fmt.Errorf("%s is not a run result", shortID(result.ID))
 		}
-		if _, exists := result.Attachments["log.txt"]; !exists {
+		if _, exists := result.AttachmentSizes()["log.txt"]; !exists {
 			return fmt.Errorf("result has no verified log")
 		}
 		return nil

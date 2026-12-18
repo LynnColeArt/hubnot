@@ -103,6 +103,42 @@ type replicationTransactionRecord struct {
 	AcceptedObjects *[]string              `json:"acceptedObjects,omitempty"`
 }
 
+// replicationReceiptSummary decodes a receipt like replicationTransactionRecord
+// does, with the same strictness, but streams its outcomes through a check and
+// keeps none. The shallower Outcomes field shadows the embedded one, so the
+// record it yields has no Outcomes.
+type replicationReceiptSummary struct {
+	replicationTransactionRecord
+	Outcomes replicationDiscardedOutcomes `json:"outcomes"`
+}
+
+type replicationDiscardedOutcomes struct{}
+
+// UnmarshalJSON accepts what []ReplicationOutcome accepts (null or a list of
+// outcomes without unknown fields) and holds one outcome at a time.
+func (*replicationDiscardedOutcomes) UnmarshalJSON(encoded []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if token == nil {
+		return nil
+	}
+	if delimiter, ok := token.(json.Delim); !ok || delimiter != '[' {
+		return fmt.Errorf("json: cannot unmarshal %T into Go value of type []main.ReplicationOutcome", token)
+	}
+	for decoder.More() {
+		var outcome ReplicationOutcome
+		if err := decoder.Decode(&outcome); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
+}
+
 type replicationPendingAnchor struct {
 	Version        int       `json:"version"`
 	ID             string    `json:"id"`
@@ -902,8 +938,7 @@ func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind,
 			return ReplicationMeasurements{}, err
 		}
 		for _, event := range events {
-			for _, attachment := range event.Attachments {
-				size := int64(len(attachment))
+			for _, size := range event.AttachmentSizes() {
 				if size > measurements.LargestAttachmentBytes {
 					measurements.LargestAttachmentBytes = size
 				}
