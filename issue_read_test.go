@@ -330,13 +330,33 @@ func TestIssueReadAttachments(t *testing.T) {
 					assertIssueReadError(t, "invalid_history")
 					return
 				}
+				// The list and status commands collect events with their verified
+				// attachment bytes released; the issue reader keeps them. Both
+				// must name the same events and yield the same attachment bytes.
+				releaseAttachmentsForTest(t)
 				want, err := collectEvents()
 				if err != nil {
 					t.Fatal(err)
 				}
 				got, _, err := collectIssueEvents()
-				if err != nil || !reflect.DeepEqual(got, want) {
+				if err != nil {
 					t.Fatalf("attachment mismatch: %v", err)
+				}
+				if len(got) != len(want) {
+					t.Fatalf("attachment mismatch: %d events, want %d", len(got), len(want))
+				}
+				for i := range want {
+					if got[i].ID != want[i].ID || got[i].Commit != want[i].Commit || !reflect.DeepEqual(got[i].Event, want[i].Event) ||
+						!reflect.DeepEqual(got[i].AttachmentSizes(), want[i].AttachmentSizes()) {
+						t.Fatalf("attachment mismatch at event %d", i)
+					}
+					for name := range want[i].AttachmentSizes() {
+						a, okA, errA := got[i].Attachment(name)
+						b, okB, errB := want[i].Attachment(name)
+						if errA != nil || errB != nil || !okA || !okB || !bytes.Equal(a, b) {
+							t.Fatalf("attachment %s mismatch at event %d: %v %v", name, i, errA, errB)
+						}
+					}
 				}
 			})
 		})

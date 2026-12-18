@@ -1976,7 +1976,7 @@ func verifyShallowOperation(scope shallowVerificationScope) error {
 		if result.Event.Kind != "run.result" {
 			return fmt.Errorf("%s is not a run result", shortID(result.ID))
 		}
-		if _, exists := result.Attachments["log.txt"]; !exists {
+		if _, exists := result.AttachmentSizes()["log.txt"]; !exists {
 			return fmt.Errorf("result has no verified log")
 		}
 		return nil

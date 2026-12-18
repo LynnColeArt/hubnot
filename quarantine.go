@@ -938,8 +938,7 @@ func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind,
 			return ReplicationMeasurements{}, err
 		}
 		for _, event := range events {
-			for _, attachment := range event.Attachments {
-				size := int64(len(attachment))
+			for _, size := range event.AttachmentSizes() {
 				if size > measurements.LargestAttachmentBytes {
 					measurements.LargestAttachmentBytes = size
 				}
