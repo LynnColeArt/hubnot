@@ -901,16 +901,17 @@ func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind,
 		if err != nil {
 			return ReplicationMeasurements{}, err
 		}
-		for _, event := range events {
-			for _, attachment := range event.Attachments {
-				size := int64(len(attachment))
-				if size > measurements.LargestAttachmentBytes {
-					measurements.LargestAttachmentBytes = size
-				}
-				if err := enforceReplicationBudgets(selectionID, budgets, measurements); err != nil {
-					return measurements, replicationBudgetExceeded{err}
-				}
-			}
+		// Attachment payloads are no longer retained by history reads, so the
+		// attachment budget is measured from tree metadata instead.
+		largest, err := largestEventAttachmentBytesAt(quarantineGitDir, events)
+		if err != nil {
+			return ReplicationMeasurements{}, err
+		}
+		if largest > measurements.LargestAttachmentBytes {
+			measurements.LargestAttachmentBytes = largest
+		}
+		if err := enforceReplicationBudgets(selectionID, budgets, measurements); err != nil {
+			return measurements, replicationBudgetExceeded{err}
 		}
 	}
 	return measurements, nil
@@ -1974,4 +1975,42 @@ func mainObjectsCompleteForBorrowing(mainGitDir string) bool {
 		}
 	}
 	return true
+}
+
+// largestEventAttachmentBytesAt reports the largest attachment blob across the
+// given events using metadata only.
+func largestEventAttachmentBytesAt(gitDir string, events []StoredEvent) (int64, error) {
+	largest := int64(0)
+	specs := []string{}
+	for _, event := range events {
+		switch {
+		case isAuditKind(event.Event.Kind):
+			specs = append(specs, event.Commit+":audit.pack")
+			if event.Event.Kind == "audit.result" {
+				specs = append(specs, event.Commit+":log.txt")
+			}
+		case event.Event.Kind == "run.result":
+			specs = append(specs, event.Commit+":log.txt")
+		default:
+			continue
+		}
+	}
+	if len(specs) == 0 {
+		return largest, nil
+	}
+	batch, err := newEventBatchCheck(gitDir)
+	if err != nil {
+		return largest, err
+	}
+	defer batch.Close()
+	for _, spec := range specs {
+		size, err := batch.size(spec)
+		if err != nil {
+			return largest, err
+		}
+		if size > largest {
+			largest = size
+		}
+	}
+	return largest, nil
 }

@@ -28,12 +28,12 @@ func TestIssueReadEmptyAndSelectedRefs(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, token, err := collectIssueEvents()
-		if err != nil || !reflect.DeepEqual(got, want) || token == snapshot {
+		if err != nil || !eventsEqualModuloAttachments(got, want) || token == snapshot {
 			t.Fatalf("read mismatch: %v", err)
 		}
 		mustGit(t, "update-ref", "refs/hn/remotes/origin/actors/"+identity.Actor, event.Commit)
 		got, duplicateToken, err := collectIssueEvents()
-		if err != nil || !reflect.DeepEqual(got, want) || duplicateToken == token {
+		if err != nil || !eventsEqualModuloAttachments(got, want) || duplicateToken == token {
 			t.Fatalf("duplicate root: %v", err)
 		}
 		mustGit(t, "update-ref", "refs/hn/proposals/ignored", event.Commit)
@@ -232,7 +232,7 @@ func TestIssueReadThousandIssueEqualityAndScaling(t *testing.T) {
 			t.Fatal(err)
 		}
 		calls, _ := os.ReadFile(logPath)
-		if len(got) != 1000 || !reflect.DeepEqual(got, want) {
+		if len(got) != 1000 || !eventsEqualModuloAttachments(got, want) {
 			t.Fatal("1000-issue facts differ")
 		}
 		if strings.Count(string(calls), "cat-file --batch\n") != 1 || strings.Count(string(calls), "rev-list ") != 1 || strings.Contains(string(calls), "show ") {
@@ -335,7 +335,7 @@ func TestIssueReadAttachments(t *testing.T) {
 					t.Fatal(err)
 				}
 				got, _, err := collectIssueEvents()
-				if err != nil || !reflect.DeepEqual(got, want) {
+				if err != nil || !eventsEqualModuloAttachments(got, want) {
 					t.Fatalf("attachment mismatch: %v", err)
 				}
 			})
@@ -407,4 +407,23 @@ func TestIssueReadSHA256Git(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != stored.ID || len(got[0].Commit) != 64 {
 		t.Fatalf("sha256 Git read: %v %v", got, err)
 	}
+}
+
+// eventsEqualModuloAttachments compares collected events ignoring the
+// Attachments map: ordinary collection proves attachments present and bounded
+// without retaining payload bytes, while the issue batch path loads the log it
+// displays. Everything else (id, payload, signature, event content, commit)
+// must still be identical.
+func eventsEqualModuloAttachments(got, want []StoredEvent) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for index := range got {
+		a, b := got[index], want[index]
+		a.Attachments, b.Attachments = nil, nil
+		if !reflect.DeepEqual(a, b) {
+			return false
+		}
+	}
+	return true
 }

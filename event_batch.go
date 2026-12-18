@@ -30,17 +30,17 @@ func decodeSignature(encoded string) ([]byte, error) {
 }
 
 type eventBatch struct {
-	gitDir     string
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	stdout     *bufio.Reader
-	stderr     bytes.Buffer
-	oidLen     int
-	scratch    []byte
-	checkCmd   *exec.Cmd
-	checkIn    io.WriteCloser
-	checkOut   *bufio.Reader
-	checkErr   bytes.Buffer
+	gitDir   string
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   *bufio.Reader
+	stderr   bytes.Buffer
+	oidLen   int
+	scratch  []byte
+	checkCmd *exec.Cmd
+	checkIn  io.WriteCloser
+	checkOut *bufio.Reader
+	checkErr bytes.Buffer
 }
 
 func newEventBatch(gitDir string) (*eventBatch, error) {
@@ -97,6 +97,54 @@ func newEventBatch(gitDir string) (*eventBatch, error) {
 	}
 	batch.checkCmd = check
 	batch.checkOut = bufio.NewReader(checkOut)
+	return batch, nil
+}
+
+// size is a metadata-only probe used by budget measurement.
+func (b *eventBatch) size(spec string) (int64, error) {
+	if _, err := io.WriteString(b.checkIn, spec+"\n"); err != nil {
+		return 0, err
+	}
+	line, err := b.checkOut.ReadString('\n')
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(strings.TrimSuffix(line, "\n"))
+	if len(fields) != 3 || fields[1] == "missing" {
+		return 0, fmt.Errorf("unreadable attachment %s", spec)
+	}
+	size, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || size < 0 {
+		return 0, fmt.Errorf("invalid attachment size for %s", spec)
+	}
+	return size, nil
+}
+
+// newEventBatchCheck is the metadata-only companion used for budget probes.
+func newEventBatchCheck(gitDir string) (*eventBatch, error) {
+	args := []string{}
+	if gitDir != "" {
+		args = append(args, "--git-dir="+gitDir)
+	}
+	args = append(args, "cat-file", "--batch-check")
+	cmd := exec.Command("git", args...)
+	cmd.Env = os.Environ()
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	batch := &eventBatch{gitDir: gitDir, cmd: cmd, stdin: in, oidLen: 32}
+	cmd.Stderr = &batch.checkErr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	batch.checkIn = in
+	batch.checkOut = bufio.NewReader(out)
+	batch.checkCmd = cmd
 	return batch, nil
 }
 
