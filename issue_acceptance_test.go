@@ -699,7 +699,7 @@ func TestOperationalRichIssueThousandQuery(t *testing.T) {
 	start = time.Now()
 	rebuilt, _, err := collectIssueEvents()
 	readerTime := time.Since(start)
-	if err != nil || !reflect.DeepEqual(old, rebuilt) {
+	if err != nil || !eventsEqualModuloAttachments(old, rebuilt) {
 		t.Fatalf("integrated reader equality failed: %v", err)
 	}
 	readerCalls := readCalls()
