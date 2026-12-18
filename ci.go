@@ -331,19 +331,38 @@ func cmdRunList() error {
 		fmt.Println("No runs.")
 		return nil
 	}
+	// One lineage index serves every row. A listing is informational, so when
+	// the index cannot be built, rows are classified without it.
+	lineage, err := buildLineageIndex(events)
+	if err != nil {
+		lineage = nil
+	}
 	for _, request := range requests {
 		results := currentRunResults(events, request.ID)
 		passed, failed := runResultCounts(results)
-		status := "pending"
-		if passed > 0 || failed > 0 {
-			status = fmt.Sprintf("passed=%d failed=%d", passed, failed)
-		}
+		status := runRequestListStatus(lineage, &request, passed, failed)
 		if withdrawal := findRunWithdrawal(events, request.ID); withdrawal != nil {
 			status = fmt.Sprintf("withdrawn (%s); request=%s; passed=%d failed=%d", withdrawal.ID, request.ID, passed, failed)
 		}
 		fmt.Printf("%s  %-16s  %s  %s\n", shortID(request.ID), oneLine(request.Event.Pipeline), shortOID(request.Event.Commit), status)
 	}
 	return nil
+}
+
+// runRequestListStatus describes a request for run list. Real results always
+// win. A request without results is reported as skipped only for a permanent
+// lineage reason that the runner also uses; anything uncertain stays pending,
+// including a missing index or a request that cannot be matched to a proposal.
+func runRequestListStatus(lineage *lineageIndex, request *StoredEvent, passed, failed int) string {
+	if passed > 0 || failed > 0 {
+		return fmt.Sprintf("passed=%d failed=%d", passed, failed)
+	}
+	if lineage != nil {
+		if _, reason, err := permanentRunSkipReason(lineage, request); err == nil && reason != "" {
+			return "skipped: " + reason
+		}
+	}
+	return "pending"
 }
 
 func cmdRunShow(query string) error {
