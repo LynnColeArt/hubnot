@@ -172,7 +172,11 @@ func TestDistributedPipelineRun(t *testing.T) {
 	if result.Event.Outcome != "passed" || result.Event.ExitCode != 0 {
 		t.Fatalf("result = %s exit %d, want passed exit 0", result.Event.Outcome, result.Event.ExitCode)
 	}
+	if err := loadStoredAttachmentsAt("", result.Commit, &result); err != nil {
+		t.Fatal(err)
+	}
 	log := string(result.Attachments["log.txt"])
+
 	if !strings.Contains(log, "custom action: expected-argument at "+head) {
 		t.Fatalf("verified log does not contain custom action output:\n%s", log)
 	}
@@ -195,6 +199,9 @@ func TestDistributedPipelineRun(t *testing.T) {
 			t.Fatalf("sandbox results = %d, want 1", len(results))
 		}
 		result = results[0]
+		if err := loadStoredAttachmentsAt("", result.Commit, &result); err != nil {
+			t.Fatal(err)
+		}
 		sandboxLog := string(result.Attachments["log.txt"])
 		if result.Event.Outcome != "passed" || result.Event.Backend != "sandbox" || !strings.Contains(sandboxLog, "Backend sandbox") || !strings.Contains(sandboxLog, "host-marker-hidden") {
 			t.Fatalf("sandbox result was not a verified pass: %#v", result.Event)
