@@ -372,6 +372,9 @@ func loadStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 		return nil, err
 	}
 	if isAuditKind(stored.Event.Kind) {
+		if err := loadStoredAttachmentsAt(gitDir, commit, stored); err != nil {
+			return nil, err
+		}
 		if err := importAuditPack(gitDir, stored.Attachments["audit.pack"], stored.Event); err != nil {
 			return nil, err
 		}
@@ -380,71 +383,63 @@ func loadStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 }
 
 func readStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
-	payload, err := gitOutputAt(gitDir, "show", commit+":event.json")
+	batch, err := newEventBatch(gitDir)
 	if err != nil {
 		return nil, err
 	}
-	signatureEncoded, err := gitOutputAt(gitDir, "show", commit+":signature")
-	if err != nil {
-		return nil, err
+	defer batch.Close()
+	return readStoredEventFromBatch(batch, gitDir, commit)
+}
+
+// loadStoredAttachmentsAt loads the verified attachment bytes a caller actually
+// needs (display commands and audit pack import). It is deliberately explicit so
+// every other read path stays O(payload) in memory.
+func loadStoredAttachmentsAt(gitDir, commit string, stored *StoredEvent) error {
+	if stored.Attachments != nil {
+		return nil
 	}
-	signature, err := base64.RawStdEncoding.DecodeString(strings.TrimSpace(string(signatureEncoded)))
-	if err != nil {
-		return nil, fmt.Errorf("invalid signature encoding in %s", commit)
-	}
-	event, id, err := verifyEvent(payload, signature)
-	if err != nil {
-		return nil, fmt.Errorf("verify %s: %w", commit, err)
-	}
+	event := stored.Event
 	attachments := make(map[string][]byte)
-	if event.Kind == "run.withdraw" {
-		if err := validateQuarantinedEventTree(gitDir, StoredEvent{ID: id, Commit: commit, Event: event}); err != nil {
-			return nil, err
-		}
-	}
-	if isAuditKind(event.Kind) {
-		stored := StoredEvent{ID: id, Commit: commit, Event: event}
-		if err := validateQuarantinedEventTree(gitDir, stored); err != nil {
-			return nil, err
-		}
-		names := []string{"audit.pack"}
+	names := []string{}
+	switch {
+	case isAuditKind(event.Kind):
+		names = append(names, "audit.pack")
 		if event.Kind == "audit.result" {
 			names = append(names, "log.txt")
 		}
-		for _, name := range names {
-			limit := int64(maxAuditPack)
-			if name == "log.txt" {
-				limit = maxRunLogSize
-			}
-			size, err := gitTextAt(gitDir, "cat-file", "-s", commit+":"+name)
-			if err != nil {
-				return nil, err
-			}
-			n, err := strconv.ParseInt(size, 10, 64)
-			if err != nil || n < 0 || n > limit {
-				return nil, fmt.Errorf("audit attachment %s exceeds bounds", name)
-			}
-			raw, err := gitOutputAt(gitDir, "show", commit+":"+name)
-			if err != nil {
-				return nil, err
-			}
-			attachments[name] = raw
-		}
-		if err := validateAuditAttachments(event, attachments); err != nil {
-			return nil, err
-		}
+	case event.Kind == "run.result":
+		names = append(names, "log.txt")
+	default:
+		return nil
 	}
-	if event.Kind == "run.result" {
-		log, err := gitOutputAt(gitDir, "show", commit+":log.txt")
+	for _, name := range names {
+		limit := int64(maxAuditPack)
+		if name == "log.txt" {
+			limit = maxRunLogSize
+		}
+		size, err := gitTextAt(gitDir, "cat-file", "-s", commit+":"+name)
 		if err != nil {
-			return nil, fmt.Errorf("run result %s has no log attachment", shortID(id))
+			return err
 		}
-		if eventID(log) != event.Log {
-			return nil, fmt.Errorf("run result %s log digest does not match", shortID(id))
+		n, err := strconv.ParseInt(size, 10, 64)
+		if err != nil || n < 0 || n > limit {
+			return fmt.Errorf("audit attachment %s exceeds bounds", name)
 		}
-		attachments["log.txt"] = log
+		raw, err := gitOutputAt(gitDir, "show", commit+":"+name)
+		if err != nil {
+			return err
+		}
+		attachments[name] = raw
 	}
-	return &StoredEvent{ID: id, Commit: commit, Event: event, Payload: payload, Signature: signature, Attachments: attachments}, nil
+	if isAuditKind(event.Kind) {
+		if err := validateAuditAttachments(event, attachments); err != nil {
+			return err
+		}
+	} else if eventID(attachments["log.txt"]) != event.Log {
+		return fmt.Errorf("run result %s log digest does not match", shortID(stored.ID))
+	}
+	stored.Attachments = attachments
+	return nil
 }
 
 func loadActorEventsAt(gitDir, head string) ([]StoredEvent, error) {
@@ -454,15 +449,41 @@ func loadActorEventsAt(gitDir, head string) ([]StoredEvent, error) {
 	}
 	commits := strings.Fields(chain)
 	events := make([]StoredEvent, 0, len(commits))
+	batch, err := newEventBatch(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	defer batch.Close()
 	for _, commit := range commits {
-		var stored *StoredEvent
 		if gitDir == "" {
-			stored, err = loadStoredEvent(commit)
-		} else {
-			stored, err = loadStoredEventAt(gitDir, commit)
+			repositoryDir, err := requireGitRepository()
+			if err != nil {
+				return nil, err
+			}
+			if err := replicationPendingError(repositoryDir, commit); err != nil {
+				return nil, err
+			}
 		}
+		stored, err := readStoredEventFromBatch(batch, gitDir, commit)
 		if err != nil {
 			return nil, err
+		}
+		if isAuditKind(stored.Event.Kind) {
+			if err := loadStoredAttachmentsAt(gitDir, commit, stored); err != nil {
+				return nil, err
+			}
+			if err := importAuditPack(gitDir, stored.Attachments["audit.pack"], stored.Event); err != nil {
+				return nil, err
+			}
+		}
+		// Quarantine chains are an import boundary: the fetched attachment bytes
+		// must match the signed digest before promotion. Local chains keep the
+		// metadata-only read; git's object hashing already covers corruption and
+		// display/import paths verify the digest against the signed claim.
+		if gitDir != "" {
+			if err := verifyAttachmentDigest(batch, commit, stored); err != nil {
+				return nil, err
+			}
 		}
 		events = append(events, *stored)
 	}
@@ -508,13 +529,26 @@ func collectEvents() ([]StoredEvent, error) {
 		return nil, err
 	}
 	events := make([]StoredEvent, 0, len(commits))
+	batch, err := newEventBatch("")
+	if err != nil {
+		return nil, err
+	}
+	defer batch.Close()
 	for commit := range commits {
 		if err := acceptance.check(commit); err != nil {
 			return nil, err
 		}
-		stored, err := loadStoredEventAt("", commit)
+		stored, err := readStoredEventFromBatch(batch, "", commit)
 		if err != nil {
 			return nil, err
+		}
+		if isAuditKind(stored.Event.Kind) {
+			if err := loadStoredAttachmentsAt("", commit, stored); err != nil {
+				return nil, err
+			}
+			if err := importAuditPack("", stored.Attachments["audit.pack"], stored.Event); err != nil {
+				return nil, err
+			}
 		}
 		events = append(events, *stored)
 	}

@@ -315,7 +315,9 @@ func issueReadStoredEvents(commits []string, limits issueReadLimits) (result []S
 			if eventID(log) != event.Log {
 				return nil, issueReadFailure("invalid_history", fmt.Errorf("run result %s log digest does not match", shortID(id)))
 			}
-			stored.Attachments["log.txt"] = log
+			// The digest is verified here; the bytes are not retained so issue
+			// reads stay O(payload) rather than O(all CI logs). Commands that
+			// display logs load them on demand.
 		}
 		events = append(events, stored)
 	}

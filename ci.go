@@ -419,10 +419,10 @@ func cmdRunLogs(query string) error {
 	if result.Event.Kind != "run.result" {
 		return fmt.Errorf("%s is not a run result", shortID(result.ID))
 	}
-	log, exists := result.Attachments["log.txt"]
-	if !exists {
+	if err := loadStoredAttachmentsAt("", result.Commit, result); err != nil {
 		return fmt.Errorf("result has no verified log")
 	}
+	log := result.Attachments["log.txt"]
 	fmt.Print(safeText(string(log)))
 	if len(log) > 0 && log[len(log)-1] != '\n' {
 		fmt.Println()

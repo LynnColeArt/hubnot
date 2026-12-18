@@ -971,6 +971,12 @@ func validateQuarantinedEventTree(gitDir string, event StoredEvent) error {
 		}
 		names[name] = true
 	}
+	return validateEventTreeNames(event, names)
+}
+
+// validateEventTreeNames enforces the attachment set contract for one event
+// tree. Both the ls-tree path and the batched tree parser share it.
+func validateEventTreeNames(event StoredEvent, names map[string]bool) error {
 	want := map[string]bool{"event.json": true, "signature": true}
 	if isAuditKind(event.Event.Kind) {
 		want["audit.pack"] = true

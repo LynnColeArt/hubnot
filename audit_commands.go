@@ -317,6 +317,9 @@ func inspectAudits(o auditOptions) (any, error) {
 			if s.Event.Kind != "audit.result" {
 				return nil, fmt.Errorf("logs requires an audit result")
 			}
+			if err := loadStoredAttachmentsAt("", s.Commit, s); err != nil {
+				return nil, err
+			}
 			return string(s.Attachments["log.txt"]), nil
 		}
 		return auditRecorded(s), nil
