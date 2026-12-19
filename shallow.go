@@ -467,7 +467,8 @@ func validateReplicationObjectIDs(transaction string, ids []string) error {
 // transaction examined, so on a clone that has synced for weeks the outcomes
 // are nearly all of a journal that holds millions of them, while the acceptance
 // state is built from each receipt's state, remote, promotions and object lists
-// alone. Each receipt's outcomes are decoded one at a time and released.
+// alone. Each receipt's outcomes are checked in one pass over their bytes and
+// released.
 func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionRecord, error) {
 	directory := replicationTransactionsPath(gitDir)
 	entries, exists, err := readReplicationStateDirectory(gitDir, directory)
@@ -487,11 +488,10 @@ func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionR
 		if err != nil {
 			return nil, fmt.Errorf("read replication transaction %s: %w", entry.Name(), err)
 		}
-		var summary replicationReceiptSummary
-		if err := decodePrivateJSON(encoded, &summary, "replication transaction "+entry.Name()); err != nil {
+		record, err := decodeReplicationReceiptWithoutOutcomes(encoded, "replication transaction "+entry.Name())
+		if err != nil {
 			return nil, err
 		}
-		record := summary.replicationTransactionRecord
 		if !validReplicationTransactionID(record.ID) || entry.Name() != record.ID+".json" || !validReplicationRemote(record.Remote) {
 			return nil, fmt.Errorf("invalid replication transaction identity in %s", entry.Name())
 		}

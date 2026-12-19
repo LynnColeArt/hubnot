@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -112,11 +113,16 @@ type replicationReceiptSummary struct {
 	Outcomes replicationDiscardedOutcomes `json:"outcomes"`
 }
 
+// replicationOutcomeStrictValidations counts the outcome lists that were
+// validated by the general decoder instead of the receipt scanner.
+var replicationOutcomeStrictValidations atomic.Int64
+
 type replicationDiscardedOutcomes struct{}
 
 // UnmarshalJSON accepts what []ReplicationOutcome accepts (null or a list of
 // outcomes without unknown fields) and holds one outcome at a time.
 func (*replicationDiscardedOutcomes) UnmarshalJSON(encoded []byte) error {
+	replicationOutcomeStrictValidations.Add(1)
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	token, err := decoder.Token()
