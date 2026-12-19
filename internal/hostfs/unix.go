@@ -29,6 +29,7 @@ func PrivatePath(path string, mode os.FileMode) bool {
 }
 func Mkdir(path string, mode os.FileMode) error    { return os.Mkdir(path, mode) }
 func MkdirAll(path string, mode os.FileMode) error { return os.MkdirAll(path, mode) }
+func Symlink(oldname, newname string) error        { return os.Symlink(oldname, newname) }
 func SyncDirectory(path string) error {
 	f, e := os.Open(path)
 	if e != nil {
