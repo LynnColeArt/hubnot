@@ -20,6 +20,12 @@ type runnerOptions struct {
 	ReportNoPending bool
 	SkipStaleBase   bool
 	Target          string
+	// RunLock, when set, is held exclusively from an accepted request's first
+	// step until its result is recorded locally.
+	RunLock string
+	// RunHold, when set with RunLock, is probed once the run lock is taken: a
+	// measured run holding it leaves the request pending.
+	RunHold string
 }
 
 func cmdRunner(args []string) error {
@@ -58,11 +64,16 @@ func parseRunnerOptions(name string, args []string, watching bool) (runnerOption
 	skipStale := flags.Bool("skip-stale-base", false, "skip when the explicit remote target differs from the signed proposal base")
 	target := flags.String("target", "", "exact remote refs/heads/NAME; requires --skip-stale-base")
 	interval := flags.Duration("interval", 30*time.Second, "watch polling interval")
+	runLock := flags.String("run-lock", "", "hold an exclusive lock on this file from an accepted request's first step until its result is recorded locally")
+	runHold := flags.String("run-hold", "", "leave an accepted request pending while another process holds this file's lock; requires --run-lock")
 	if err := flags.Parse(args); err != nil {
 		return runnerOptions{}, err
 	}
 	if flags.NArg() != 0 || !validPipelineName(*pipeline) || !validActorID(*actor) {
 		return runnerOptions{}, usageError("runner requires --accept-pipeline NAME and a full --accept-actor ACTOR fingerprint")
+	}
+	if *runHold != "" && *runLock == "" {
+		return runnerOptions{}, usageError("runner --run-hold requires --run-lock")
 	}
 	if watching && *interval < time.Second {
 		return runnerOptions{}, fmt.Errorf("runner watch interval must be at least 1s")
@@ -85,6 +96,8 @@ func parseRunnerOptions(name string, args []string, watching bool) (runnerOption
 		Interval:      *interval,
 		SkipStaleBase: *skipStale,
 		Target:        *target,
+		RunLock:       *runLock,
+		RunHold:       *runHold,
 	}, nil
 }
 
@@ -159,13 +172,17 @@ func runnerOnceContext(ctx context.Context, options runnerOptions) (bool, error)
 			continue
 		}
 		runnerLog("Runner accepted request %s from %s for pipeline %s", shortID(request.ID), shortID(request.Event.Actor), oneLine(request.Event.Pipeline))
-		stored, err := executeRunRequest(ctx, events, request, identity, options.Backend, false)
+		stored, held, err := executeRunRequestUnderRunLock(ctx, events, request, identity, options)
 		if err != nil {
 			runnerError("skipped %s: %v", shortID(request.ID), err)
 			if firstError == nil {
 				firstError = err
 			}
 			continue
+		}
+		if held {
+			runnerLog("Runner held request %s: a measured run holds %s", shortID(request.ID), options.RunHold)
+			return false, nil
 		}
 		runnerLog("Runner recorded %s result %s with %s backend", stored.Event.Outcome, shortID(stored.ID), options.Backend.Name())
 		if err := runnerSync(options.Remote); err != nil {
