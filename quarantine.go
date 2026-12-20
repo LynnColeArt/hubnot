@@ -380,6 +380,12 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 		}
 	}
 
+	// Read accepted tips once for the transaction: every selection
+	// measures only the objects it adds over them.
+	acceptedTips, err := acceptedTipsForMeasurement(mainGitDir, quarantineDir)
+	if err != nil {
+		return result, replicationPhaseError(selection.Remote, "accepted-tip inspection")
+	}
 	outcomes := make(map[string]*ReplicationOutcome, len(fetched))
 	for _, request := range fetched {
 		outcome := &ReplicationOutcome{Kind: request.Kind, ID: request.ID, Status: replicationFetched, request: request}
@@ -388,7 +394,7 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 			return result, replicationPhaseError(selection.Remote, "accepted-ref inspection")
 		}
 		outcome.acceptedOld = acceptedRoot
-		measured, err := measureQuarantinedSelectionUnderBudgets(quarantineDir, mainGitDir, request.Kind, request.OID, acceptedRoot, selection.Budgets, request.Kind+" "+request.ID)
+		measured, err := measureQuarantinedSelectionUnderBudgetsWithAcceptedTips(quarantineDir, mainGitDir, request.Kind, request.OID, acceptedRoot, selection.Budgets, request.Kind+" "+request.ID, acceptedTips)
 		if err != nil {
 			var budgetFailure replicationBudgetExceeded
 			if errors.As(err, &budgetFailure) {
@@ -903,11 +909,61 @@ func measureQuarantinedSelection(quarantineGitDir, mainGitDir, kind, root string
 	return measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind, root, "", unbounded, kind+" "+root)
 }
 
+// acceptedTipsForMeasurement lists the commits hn has accepted from a
+// remote (refs/hn/remotes/...), whose reachable objects were verified when
+// accepted, keeping those present in gitDir. Plain remote-tracking
+// branches and other refs are not accepted facts and never discount a
+// budget. It runs two git commands however many tips there are, so a
+// transaction reads it once for all its selections.
+func acceptedTipsForMeasurement(mainGitDir, gitDir string) ([]string, error) {
+	out, err := gitOutputAt(mainGitDir, "for-each-ref", "--format=%(objectname)", "refs/hn/remotes")
+	if err != nil {
+		return nil, err
+	}
+	tips := make([]string, 0)
+	for _, line := range strings.Split(string(out), "\n") {
+		if tip := strings.TrimSpace(line); validGitOID(tip) {
+			tips = append(tips, tip)
+		}
+	}
+	return presentCommitsAt(gitDir, sortedUniqueStrings(tips...))
+}
+
+// presentCommitsAt returns the IDs in ids that name a commit readable in
+// gitDir, with one cat-file call.
+func presentCommitsAt(gitDir string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{}, nil
+	}
+	out, err := gitInputAt(gitDir, []byte(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	present := make([]string, 0, len(ids))
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[1] == "commit" {
+			present = append(present, fields[0])
+		}
+	}
+	return present, nil
+}
+
 func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind, root, acceptedRoot string, budgets ReplicationBudgets, selectionID string) (ReplicationMeasurements, error) {
+	return measureQuarantinedSelectionUnderBudgetsWithAcceptedTips(quarantineGitDir, mainGitDir, kind, root, acceptedRoot, budgets, selectionID, nil)
+}
+
+// measureQuarantinedSelectionUnderBudgetsWithAcceptedTips is the
+// measurement entry point used by the transaction loop, which reads
+// the accepted tips once per transaction and passes them in. A nil
+// tips slice reads them here, for direct callers.
+func measureQuarantinedSelectionUnderBudgetsWithAcceptedTips(quarantineGitDir, mainGitDir, kind, root, acceptedRoot string, budgets ReplicationBudgets, selectionID string, acceptedTips []string) (ReplicationMeasurements, error) {
 	// Budgets are per selected ref. Objects shared with another selection count
-	// independently for both. Only objects reachable from this selection's
-	// previous accepted value are discounted; unrelated or unreferenced objects
-	// in the main object database cannot weaken a later budget check.
+	// independently for both. Objects reachable from this selection's
+	// previous accepted value are discounted, and so are objects already
+	// reachable from any accepted tip the clone holds (accepted remote
+	// refs, verified when accepted). Unrelated or unreferenced objects
+	// in the main object database cannot weaken a later budget check:
+	// only tips read here discount.
 	if objectType, err := gitTextAt(quarantineGitDir, "cat-file", "-t", root); err != nil || objectType != "commit" {
 		return ReplicationMeasurements{}, fmt.Errorf("selected root %s is not a commit", root)
 	}
@@ -925,10 +981,29 @@ func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind,
 			return measurements, replicationBudgetExceeded{err}
 		}
 	}
-	listed, err := gitTextAt(quarantineGitDir, "rev-list", "--objects", root)
+	if acceptedTips == nil {
+		var err error
+		if acceptedTips, err = acceptedTipsForMeasurement(mainGitDir, quarantineGitDir); err != nil {
+			return measurements, fmt.Errorf("enumerate accepted tips: %w", err)
+		}
+	}
+	// Enumerate only the objects this root adds over every accepted tip
+	// present in the quarantine (which borrows the main object store).
+	// rev-list --not leaves out what those tips' commits and trees reach,
+	// never more, so it can only count an object again, not skip a new
+	// one. The selection's own previous accepted value is still
+	// discounted in full, every object it reaches, as before.
+	input := root + "\n"
+	for _, tip := range acceptedTips {
+		if tip != root {
+			input += "^" + tip + "\n"
+		}
+	}
+	listedBytes, err := gitInputAt(quarantineGitDir, []byte(input), "rev-list", "--objects", "--stdin")
 	if err != nil {
 		return ReplicationMeasurements{}, fmt.Errorf("enumerate selected graph: %w", err)
 	}
+	listed := string(listedBytes)
 	objects := make([]string, 0)
 	seen := make(map[string]bool)
 	previouslyAccepted := make(map[string]bool)
