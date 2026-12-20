@@ -60,6 +60,27 @@ func batchFetchSelection(actors []string) ReplicationSelection {
 	}
 }
 
+// A transaction with no memory selection never needs to know which objects
+// its selections reach for memory dependencies. On a hub with 3,183
+// proposals that walk re-listed the whole code history once per proposal
+// and held about 600 MB of rev-list output at the catch-up's peak.
+func TestReplicationWithoutMemoriesSkipsTheMemoryDependencyWalk(t *testing.T) {
+	_, actors := setupBatchFetchRemote(t, 8)
+	walks := 0
+	replicationMemoryAvailabilityHook = func() { walks++ }
+	t.Cleanup(func() { replicationMemoryAvailabilityHook = nil })
+	result, err := runReplicationTransaction(batchFetchSelection(actors))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.hasFailures() {
+		t.Fatalf("sync failed: %#v", result.Outcomes)
+	}
+	if walks != 0 {
+		t.Fatalf("the memory dependency walk ran %d times for a transaction without memories", walks)
+	}
+}
+
 func TestReplicationBatchFetchCountsQuarantineFetches(t *testing.T) {
 	const count = 60
 	_, actors := setupBatchFetchRemote(t, count)

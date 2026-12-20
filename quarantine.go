@@ -172,17 +172,20 @@ func (failure replicationBudgetExceeded) Error() string { return failure.err.Err
 func (failure replicationBudgetExceeded) Unwrap() error { return failure.err }
 
 var (
-	replicationBeforeFetchHook   func() error
-	replicationAfterFetchHook    func() error
-	replicationFetchHook         func(refspecs []string)
-	replicationAfterMeasureHook  func() error
-	replicationAfterCopyHook     func() error
-	replicationBeforePromoteHook func() error
-	replicationReleaseShallow    = releaseRecoveredShallowBoundaries
-	replicationCopyObjects       = copyGitObjects
-	replicationRemoveQuarantine  = removeGeneratedQuarantine
-	replicationRecordTransaction = recordReplicationTransaction
-	replicationMkdirTemp         = os.MkdirTemp
+	replicationBeforeFetchHook func() error
+	replicationAfterFetchHook  func() error
+	replicationFetchHook       func(refspecs []string)
+	// replicationMemoryAvailabilityHook runs each time a transaction lists
+	// the objects its promotable selections reach for memory dependencies.
+	replicationMemoryAvailabilityHook func()
+	replicationAfterMeasureHook       func() error
+	replicationAfterCopyHook          func() error
+	replicationBeforePromoteHook      func() error
+	replicationReleaseShallow         = releaseRecoveredShallowBoundaries
+	replicationCopyObjects            = copyGitObjects
+	replicationRemoveQuarantine       = removeGeneratedQuarantine
+	replicationRecordTransaction      = recordReplicationTransaction
+	replicationMkdirTemp              = os.MkdirTemp
 )
 
 // allocateReplicationQuarantine creates the quarantine directory of a new
@@ -1734,21 +1737,34 @@ func classifyReplicationMemoryDependencies(selection ReplicationSelection, quara
 }
 
 func revalidateReplicationMemoryObjectDependencies(selection ReplicationSelection, quarantineGitDir, acceptedGitDir string, acceptedEvents []StoredEvent, outcomes map[string]*ReplicationOutcome) {
-	available := make(map[string]bool)
-	for _, outcome := range outcomes {
-		if outcome.Status != replicationPromotable {
-			continue
+	// Listing every object the promotable selections reach re-walks each
+	// selection's whole history, so it is done only once a memory record
+	// actually names an object to look for.
+	var available map[string]bool
+	reachable := func() map[string]bool {
+		if available != nil {
+			return available
 		}
-		objects, err := reachableObjectIDsAt(quarantineGitDir, []string{outcome.request.OID})
-		if err != nil {
-			continue
+		if replicationMemoryAvailabilityHook != nil {
+			replicationMemoryAvailabilityHook()
 		}
-		for _, object := range objects {
-			available[object] = true
+		available = make(map[string]bool)
+		for _, outcome := range outcomes {
+			if outcome.Status != replicationPromotable {
+				continue
+			}
+			objects, err := reachableObjectIDsAt(quarantineGitDir, []string{outcome.request.OID})
+			if err != nil {
+				continue
+			}
+			for _, object := range objects {
+				available[object] = true
+			}
 		}
+		return available
 	}
 	isAvailable := func(object string) bool {
-		if available[object] {
+		if reachable()[object] {
 			return true
 		}
 		if validFullGitObjectID(object) {
