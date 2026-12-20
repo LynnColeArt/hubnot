@@ -24,6 +24,11 @@ const (
 	replicationRelationshipBad   = "relationship-invalid"
 	replicationPromotable        = "promotable"
 	replicationPromoted          = "promoted"
+	// replicationFetchBatchSize bounds the number of refspecs in one
+	// quarantine fetch. A refspec is "+refs/hn/actors/<64-hex>:refs/hn/quarantine/actors/<64-hex>"
+	// at most about 160 bytes, so 256 refspecs keep the argv near 41 KiB,
+	// well under Linux ARG_MAX (about 2 MiB) and the per-argument limit.
+	replicationFetchBatchSize = 256
 )
 
 type replicationRequest struct {
@@ -169,6 +174,7 @@ func (failure replicationBudgetExceeded) Unwrap() error { return failure.err }
 var (
 	replicationBeforeFetchHook   func() error
 	replicationAfterFetchHook    func() error
+	replicationFetchHook         func(refspecs []string)
 	replicationAfterMeasureHook  func() error
 	replicationAfterCopyHook     func() error
 	replicationBeforePromoteHook func() error
@@ -317,21 +323,56 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 	}
 
 	fetched := make([]replicationRequest, 0, len(requests))
-	for _, request := range requests {
-		if _, err := gitOutputAt(quarantineDir, "fetch", "--no-tags", "--no-write-fetch-head", "--", remoteURL,
-			"+"+request.SourceRef+":"+request.QuarantineRef); err != nil {
-			result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
-				fmt.Sprintf("selection %s %s failed exact fetch from remote %s", request.Kind, request.ID, selection.Remote)))
+	// Fetch the refs that need fetching in batches: one fetch per
+	// replicationFetchBatchSize refspecs instead of one per ref, so a
+	// fresh clone against a large hub pays one round trip per batch
+	// rather than one per ref. Outcomes keep today's per-request shape:
+	// a batch that succeeds is verified ref by ref, and a batch that
+	// fails is retried ref by ref, so one bad ref still fails only itself.
+	for start := 0; start < len(requests); start += replicationFetchBatchSize {
+		end := min(start+replicationFetchBatchSize, len(requests))
+		batch := requests[start:end]
+		refspecs := make([]string, 0, len(batch))
+		for _, request := range batch {
+			refspecs = append(refspecs, "+"+request.SourceRef+":"+request.QuarantineRef)
+		}
+		if replicationFetchHook != nil {
+			replicationFetchHook(refspecs)
+		}
+		fetchArgs := append([]string{"fetch", "--no-tags", "--no-write-fetch-head", "--", remoteURL}, refspecs...)
+		if _, err := gitOutputAt(quarantineDir, fetchArgs...); err == nil {
+			for _, request := range batch {
+				if oid, ok := verifyQuarantinedFetch(quarantineDir, request); ok {
+					request.OID = oid
+					fetched = append(fetched, request)
+				} else {
+					result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
+						fmt.Sprintf("selection %s %s fetched unexpected object: advertised=%s fetched=%s", request.Kind, request.ID, request.OID, oid)))
+				}
+			}
 			continue
 		}
-		oid, exists, err := refValueAt(quarantineDir, request.QuarantineRef)
-		if err != nil || !exists || oid != request.OID {
-			result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
-				fmt.Sprintf("selection %s %s fetched unexpected object: advertised=%s fetched=%s", request.Kind, request.ID, request.OID, oid)))
-			continue
+		// A failed batch fetch (one ref gone, one object missing) must
+		// not fail the other refs in the batch. Retry ref by ref with
+		// the previous per-ref fetch and per-ref outcome.
+		for _, request := range batch {
+			if replicationFetchHook != nil {
+				replicationFetchHook([]string{"+" + request.SourceRef + ":" + request.QuarantineRef})
+			}
+			if _, err := gitOutputAt(quarantineDir, "fetch", "--no-tags", "--no-write-fetch-head", "--", remoteURL,
+				"+"+request.SourceRef+":"+request.QuarantineRef); err != nil {
+				result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
+					fmt.Sprintf("selection %s %s failed exact fetch from remote %s", request.Kind, request.ID, selection.Remote)))
+				continue
+			}
+			if oid, ok := verifyQuarantinedFetch(quarantineDir, request); ok {
+				request.OID = oid
+				fetched = append(fetched, request)
+			} else {
+				result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
+					fmt.Sprintf("selection %s %s fetched unexpected object: advertised=%s fetched=%s", request.Kind, request.ID, request.OID, oid)))
+			}
 		}
-		request.OID = oid
-		fetched = append(fetched, request)
 	}
 	if replicationAfterFetchHook != nil {
 		if err := replicationAfterFetchHook(); err != nil {
@@ -825,6 +866,16 @@ func acceptedRefForRequest(remote string, request replicationRequest) string {
 
 func failedReplicationOutcome(request replicationRequest, status, diagnostic string) ReplicationOutcome {
 	return ReplicationOutcome{Kind: request.Kind, ID: request.ID, Status: status, Diagnostic: safeDiagnostic(diagnostic), request: request}
+}
+
+// verifyQuarantinedFetch reports whether the quarantine ref for request now
+// holds exactly the advertised OID, as the pre-batch per-ref fetch check did.
+func verifyQuarantinedFetch(quarantineDir string, request replicationRequest) (string, bool) {
+	oid, exists, err := refValueAt(quarantineDir, request.QuarantineRef)
+	if err != nil || !exists || oid != request.OID {
+		return oid, false
+	}
+	return oid, true
 }
 
 func redactReplicationDiagnostic(message string, privateValues ...string) string {
