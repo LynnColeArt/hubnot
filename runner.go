@@ -117,6 +117,11 @@ func runnerOnceContext(ctx context.Context, options runnerOptions) (bool, error)
 	if err := runnerSync(options.Remote); err != nil {
 		return false, err
 	}
+	// The scan below decides only (subject, pipeline, commit): it never
+	// reads a run log, so collectEvents must drop verified attachment
+	// bytes exactly as the list reads do; without this, every historical
+	// log is read whole and held for the whole scan.
+	defer releaseAttachmentsDuring()()
 	events, err := collectEvents()
 	if err != nil {
 		return false, err

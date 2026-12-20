@@ -123,6 +123,9 @@ func issueMachineRequested(args []string, flags *flag.FlagSet) bool {
 }
 
 func cmdIssue(args []string) error {
+	// Issue reads and writes verify run logs and audit packs while reading
+	// history and never use their bytes; release them as they are verified.
+	defer releaseAttachmentsDuring()()
 	options, err := parseIssueOptions(args)
 	if err == nil && options.command == "help" {
 		if options.json {
@@ -561,6 +564,9 @@ func executeIssueMutation(o issueOptions) (any, error) {
 }
 
 func executeIssueMutationContext(ctx context.Context, o issueOptions) (any, error) {
+	// Issue mutations verify run logs and audit packs while reading history
+	// and never use their bytes; release them as they are verified.
+	defer releaseAttachmentsDuring()()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
