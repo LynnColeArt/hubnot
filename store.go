@@ -379,6 +379,20 @@ func loadStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 			return nil, err
 		}
 	}
+	// Run results carry no attachment bytes yet: load them only when the
+	// caller keeps them, and drop them right after verification when a list
+	// or status read is collecting the whole history.
+	if stored.Event.Kind == "run.result" && !releaseCollectedAttachments {
+		if err := loadStoredAttachmentsAt(gitDir, commit, stored); err != nil {
+			return nil, err
+		}
+	}
+	// Every attachment was verified above; the list, status and run reads need
+	// the verdict, not the megabytes of every log and audit pack.
+	if releaseCollectedAttachments {
+		slim := stored.withReleasedAttachments(gitDir)
+		stored = &slim
+	}
 	return stored, nil
 }
 
@@ -395,7 +409,7 @@ func readStoredEventAt(gitDir, commit string) (*StoredEvent, error) {
 // needs (display commands and audit pack import). It is deliberately explicit so
 // every other read path stays O(payload) in memory.
 func loadStoredAttachmentsAt(gitDir, commit string, stored *StoredEvent) error {
-	if stored.Attachments != nil {
+	if stored.Attachments != nil || stored.released != nil {
 		return nil
 	}
 	event := stored.Event
@@ -442,6 +456,31 @@ func loadStoredAttachmentsAt(gitDir, commit string, stored *StoredEvent) error {
 	return nil
 }
 
+// auditAttachmentLimit is the largest size an audit fact accepts for the named
+// attachment.
+func auditAttachmentLimit(name string) int64 {
+	if name == "log.txt" {
+		return maxRunLogSize
+	}
+	return maxAuditPack
+}
+
+// readAttachmentAt reads one blob of an event commit. A limit of zero or more
+// is checked against the blob's size before any of it is read.
+func readAttachmentAt(gitDir, commit, name string, limit int64) ([]byte, error) {
+	if limit >= 0 {
+		size, err := gitTextAt(gitDir, "cat-file", "-s", commit+":"+name)
+		if err != nil {
+			return nil, err
+		}
+		n, err := strconv.ParseInt(size, 10, 64)
+		if err != nil || n < 0 || n > limit {
+			return nil, fmt.Errorf("audit attachment %s exceeds bounds", name)
+		}
+	}
+	return gitOutputAt(gitDir, "show", commit+":"+name)
+}
+
 func loadActorEventsAt(gitDir, head string) ([]StoredEvent, error) {
 	chain, err := gitTextAt(gitDir, "rev-list", "--reverse", head)
 	if err != nil {
@@ -484,6 +523,17 @@ func loadActorEventsAt(gitDir, head string) ([]StoredEvent, error) {
 			if err := verifyAttachmentDigest(batch, commit, stored); err != nil {
 				return nil, err
 			}
+		}
+		if releaseCollectedAttachments {
+			if stored.Event.Kind == "run.result" {
+				// Record the verified log size so Attachment can re-read it on
+				// demand, then drop the bytes.
+				if err := loadStoredAttachmentsAt(gitDir, commit, stored); err != nil {
+					return nil, err
+				}
+			}
+			slim := stored.withReleasedAttachments(gitDir)
+			stored = &slim
 		}
 		events = append(events, *stored)
 	}
@@ -549,6 +599,17 @@ func collectEvents() ([]StoredEvent, error) {
 			if err := importAuditPack("", stored.Attachments["audit.pack"], stored.Event); err != nil {
 				return nil, err
 			}
+		}
+		if releaseCollectedAttachments {
+			if stored.Event.Kind == "run.result" {
+				// Record the verified log size so Attachment can re-read it on
+				// demand, then drop the bytes.
+				if err := loadStoredAttachmentsAt("", commit, stored); err != nil {
+					return nil, err
+				}
+			}
+			slim := stored.withReleasedAttachments("")
+			stored = &slim
 		}
 		events = append(events, *stored)
 	}

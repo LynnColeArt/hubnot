@@ -462,6 +462,13 @@ func validateReplicationObjectIDs(transaction string, ids []string) error {
 	return nil
 }
 
+// loadReplicationTransactionRecords reads and validates every receipt but
+// returns them without their Outcomes. A receipt records one outcome per ref a
+// transaction examined, so on a clone that has synced for weeks the outcomes
+// are nearly all of a journal that holds millions of them, while the acceptance
+// state is built from each receipt's state, remote, promotions and object lists
+// alone. Each receipt's outcomes are checked in one pass over their bytes and
+// released.
 func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionRecord, error) {
 	directory := replicationTransactionsPath(gitDir)
 	entries, exists, err := readReplicationStateDirectory(gitDir, directory)
@@ -472,6 +479,10 @@ func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionR
 		return nil, fmt.Errorf("read replication transaction directory: %w", err)
 	}
 	records := make([]replicationTransactionRecord, 0, len(entries))
+	// Receipts repeat the same accepted objects many times over (an agent
+	// clone: 5.8 million IDs, 138,401 distinct), so the loaded records share
+	// one string per distinct object ID.
+	objectIDs := make(map[string]string)
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
@@ -481,8 +492,8 @@ func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionR
 		if err != nil {
 			return nil, fmt.Errorf("read replication transaction %s: %w", entry.Name(), err)
 		}
-		var record replicationTransactionRecord
-		if err := decodePrivateJSON(encoded, &record, "replication transaction "+entry.Name()); err != nil {
+		record, err := decodeReplicationReceiptWithoutOutcomes(encoded, "replication transaction "+entry.Name())
+		if err != nil {
 			return nil, err
 		}
 		if !validReplicationTransactionID(record.ID) || entry.Name() != record.ID+".json" || !validReplicationRemote(record.Remote) {
@@ -513,6 +524,8 @@ func loadReplicationTransactionRecords(gitDir string) ([]replicationTransactionR
 				}
 			}
 		}
+		internReplicationObjectIDs(objectIDs, record.PendingObjects)
+		internReplicationObjectIDs(objectIDs, record.AcceptedObjects)
 		records = append(records, record)
 	}
 	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
@@ -690,6 +703,21 @@ func loadSettledReplicationAcceptance(gitDir string) (map[string]bool, error) {
 		}
 	}
 	return settled, nil
+}
+
+// internReplicationObjectIDs replaces each object ID in ids with the copy
+// already in table, adding the ones it has not seen.
+func internReplicationObjectIDs(table map[string]string, ids *[]string) {
+	if ids == nil {
+		return
+	}
+	for index, id := range *ids {
+		if shared, ok := table[id]; ok {
+			(*ids)[index] = shared
+		} else {
+			table[id] = id
+		}
+	}
 }
 
 func sameReplicationObjectSet(left, right []string) bool {

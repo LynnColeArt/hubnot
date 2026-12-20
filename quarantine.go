@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -23,6 +24,11 @@ const (
 	replicationRelationshipBad   = "relationship-invalid"
 	replicationPromotable        = "promotable"
 	replicationPromoted          = "promoted"
+	// replicationFetchBatchSize bounds the number of refspecs in one
+	// quarantine fetch. A refspec is "+refs/hn/actors/<64-hex>:refs/hn/quarantine/actors/<64-hex>"
+	// at most about 160 bytes, so 256 refspecs keep the argv near 41 KiB,
+	// well under Linux ARG_MAX (about 2 MiB) and the per-argument limit.
+	replicationFetchBatchSize = 256
 )
 
 type replicationRequest struct {
@@ -103,6 +109,47 @@ type replicationTransactionRecord struct {
 	AcceptedObjects *[]string              `json:"acceptedObjects,omitempty"`
 }
 
+// replicationReceiptSummary decodes a receipt like replicationTransactionRecord
+// does, with the same strictness, but streams its outcomes through a check and
+// keeps none. The shallower Outcomes field shadows the embedded one, so the
+// record it yields has no Outcomes.
+type replicationReceiptSummary struct {
+	replicationTransactionRecord
+	Outcomes replicationDiscardedOutcomes `json:"outcomes"`
+}
+
+// replicationOutcomeStrictValidations counts the outcome lists that were
+// validated by the general decoder instead of the receipt scanner.
+var replicationOutcomeStrictValidations atomic.Int64
+
+type replicationDiscardedOutcomes struct{}
+
+// UnmarshalJSON accepts what []ReplicationOutcome accepts (null or a list of
+// outcomes without unknown fields) and holds one outcome at a time.
+func (*replicationDiscardedOutcomes) UnmarshalJSON(encoded []byte) error {
+	replicationOutcomeStrictValidations.Add(1)
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if token == nil {
+		return nil
+	}
+	if delimiter, ok := token.(json.Delim); !ok || delimiter != '[' {
+		return fmt.Errorf("json: cannot unmarshal %T into Go value of type []main.ReplicationOutcome", token)
+	}
+	for decoder.More() {
+		var outcome ReplicationOutcome
+		if err := decoder.Decode(&outcome); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
+}
+
 type replicationPendingAnchor struct {
 	Version        int       `json:"version"`
 	ID             string    `json:"id"`
@@ -125,16 +172,20 @@ func (failure replicationBudgetExceeded) Error() string { return failure.err.Err
 func (failure replicationBudgetExceeded) Unwrap() error { return failure.err }
 
 var (
-	replicationBeforeFetchHook   func() error
-	replicationAfterFetchHook    func() error
-	replicationAfterMeasureHook  func() error
-	replicationAfterCopyHook     func() error
-	replicationBeforePromoteHook func() error
-	replicationReleaseShallow    = releaseRecoveredShallowBoundaries
-	replicationCopyObjects       = copyGitObjects
-	replicationRemoveQuarantine  = removeGeneratedQuarantine
-	replicationRecordTransaction = recordReplicationTransaction
-	replicationMkdirTemp         = os.MkdirTemp
+	replicationBeforeFetchHook func() error
+	replicationAfterFetchHook  func() error
+	replicationFetchHook       func(refspecs []string)
+	// replicationMemoryAvailabilityHook runs each time a transaction lists
+	// the objects its promotable selections reach for memory dependencies.
+	replicationMemoryAvailabilityHook func()
+	replicationAfterMeasureHook       func() error
+	replicationAfterCopyHook          func() error
+	replicationBeforePromoteHook      func() error
+	replicationReleaseShallow         = releaseRecoveredShallowBoundaries
+	replicationCopyObjects            = copyGitObjects
+	replicationRemoveQuarantine       = removeGeneratedQuarantine
+	replicationRecordTransaction      = recordReplicationTransaction
+	replicationMkdirTemp              = os.MkdirTemp
 )
 
 // allocateReplicationQuarantine creates the quarantine directory of a new
@@ -275,21 +326,56 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 	}
 
 	fetched := make([]replicationRequest, 0, len(requests))
-	for _, request := range requests {
-		if _, err := gitOutputAt(quarantineDir, "fetch", "--no-tags", "--no-write-fetch-head", "--", remoteURL,
-			"+"+request.SourceRef+":"+request.QuarantineRef); err != nil {
-			result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
-				fmt.Sprintf("selection %s %s failed exact fetch from remote %s", request.Kind, request.ID, selection.Remote)))
+	// Fetch the refs that need fetching in batches: one fetch per
+	// replicationFetchBatchSize refspecs instead of one per ref, so a
+	// fresh clone against a large hub pays one round trip per batch
+	// rather than one per ref. Outcomes keep today's per-request shape:
+	// a batch that succeeds is verified ref by ref, and a batch that
+	// fails is retried ref by ref, so one bad ref still fails only itself.
+	for start := 0; start < len(requests); start += replicationFetchBatchSize {
+		end := min(start+replicationFetchBatchSize, len(requests))
+		batch := requests[start:end]
+		refspecs := make([]string, 0, len(batch))
+		for _, request := range batch {
+			refspecs = append(refspecs, "+"+request.SourceRef+":"+request.QuarantineRef)
+		}
+		if replicationFetchHook != nil {
+			replicationFetchHook(refspecs)
+		}
+		fetchArgs := append([]string{"fetch", "--no-tags", "--no-write-fetch-head", "--", remoteURL}, refspecs...)
+		if _, err := gitOutputAt(quarantineDir, fetchArgs...); err == nil {
+			for _, request := range batch {
+				if oid, ok := verifyQuarantinedFetch(quarantineDir, request); ok {
+					request.OID = oid
+					fetched = append(fetched, request)
+				} else {
+					result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
+						fmt.Sprintf("selection %s %s fetched unexpected object: advertised=%s fetched=%s", request.Kind, request.ID, request.OID, oid)))
+				}
+			}
 			continue
 		}
-		oid, exists, err := refValueAt(quarantineDir, request.QuarantineRef)
-		if err != nil || !exists || oid != request.OID {
-			result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
-				fmt.Sprintf("selection %s %s fetched unexpected object: advertised=%s fetched=%s", request.Kind, request.ID, request.OID, oid)))
-			continue
+		// A failed batch fetch (one ref gone, one object missing) must
+		// not fail the other refs in the batch. Retry ref by ref with
+		// the previous per-ref fetch and per-ref outcome.
+		for _, request := range batch {
+			if replicationFetchHook != nil {
+				replicationFetchHook([]string{"+" + request.SourceRef + ":" + request.QuarantineRef})
+			}
+			if _, err := gitOutputAt(quarantineDir, "fetch", "--no-tags", "--no-write-fetch-head", "--", remoteURL,
+				"+"+request.SourceRef+":"+request.QuarantineRef); err != nil {
+				result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
+					fmt.Sprintf("selection %s %s failed exact fetch from remote %s", request.Kind, request.ID, selection.Remote)))
+				continue
+			}
+			if oid, ok := verifyQuarantinedFetch(quarantineDir, request); ok {
+				request.OID = oid
+				fetched = append(fetched, request)
+			} else {
+				result.Outcomes = append(result.Outcomes, failedReplicationOutcome(request, replicationStructuralInvalid,
+					fmt.Sprintf("selection %s %s fetched unexpected object: advertised=%s fetched=%s", request.Kind, request.ID, request.OID, oid)))
+			}
 		}
-		request.OID = oid
-		fetched = append(fetched, request)
 	}
 	if replicationAfterFetchHook != nil {
 		if err := replicationAfterFetchHook(); err != nil {
@@ -297,6 +383,12 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 		}
 	}
 
+	// Read accepted tips once for the transaction: every selection
+	// measures only the objects it adds over them.
+	acceptedTips, err := acceptedTipsForMeasurement(mainGitDir, quarantineDir)
+	if err != nil {
+		return result, replicationPhaseError(selection.Remote, "accepted-tip inspection")
+	}
 	outcomes := make(map[string]*ReplicationOutcome, len(fetched))
 	for _, request := range fetched {
 		outcome := &ReplicationOutcome{Kind: request.Kind, ID: request.ID, Status: replicationFetched, request: request}
@@ -305,7 +397,7 @@ func runReplicationTransaction(selection ReplicationSelection) (replicationTrans
 			return result, replicationPhaseError(selection.Remote, "accepted-ref inspection")
 		}
 		outcome.acceptedOld = acceptedRoot
-		measured, err := measureQuarantinedSelectionUnderBudgets(quarantineDir, mainGitDir, request.Kind, request.OID, acceptedRoot, selection.Budgets, request.Kind+" "+request.ID)
+		measured, err := measureQuarantinedSelectionUnderBudgetsWithAcceptedTips(quarantineDir, mainGitDir, request.Kind, request.OID, acceptedRoot, selection.Budgets, request.Kind+" "+request.ID, acceptedTips)
 		if err != nil {
 			var budgetFailure replicationBudgetExceeded
 			if errors.As(err, &budgetFailure) {
@@ -785,6 +877,16 @@ func failedReplicationOutcome(request replicationRequest, status, diagnostic str
 	return ReplicationOutcome{Kind: request.Kind, ID: request.ID, Status: status, Diagnostic: safeDiagnostic(diagnostic), request: request}
 }
 
+// verifyQuarantinedFetch reports whether the quarantine ref for request now
+// holds exactly the advertised OID, as the pre-batch per-ref fetch check did.
+func verifyQuarantinedFetch(quarantineDir string, request replicationRequest) (string, bool) {
+	oid, exists, err := refValueAt(quarantineDir, request.QuarantineRef)
+	if err != nil || !exists || oid != request.OID {
+		return oid, false
+	}
+	return oid, true
+}
+
 func redactReplicationDiagnostic(message string, privateValues ...string) string {
 	for _, privateValue := range privateValues {
 		if privateValue != "" {
@@ -810,11 +912,61 @@ func measureQuarantinedSelection(quarantineGitDir, mainGitDir, kind, root string
 	return measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind, root, "", unbounded, kind+" "+root)
 }
 
+// acceptedTipsForMeasurement lists the commits hn has accepted from a
+// remote (refs/hn/remotes/...), whose reachable objects were verified when
+// accepted, keeping those present in gitDir. Plain remote-tracking
+// branches and other refs are not accepted facts and never discount a
+// budget. It runs two git commands however many tips there are, so a
+// transaction reads it once for all its selections.
+func acceptedTipsForMeasurement(mainGitDir, gitDir string) ([]string, error) {
+	out, err := gitOutputAt(mainGitDir, "for-each-ref", "--format=%(objectname)", "refs/hn/remotes")
+	if err != nil {
+		return nil, err
+	}
+	tips := make([]string, 0)
+	for _, line := range strings.Split(string(out), "\n") {
+		if tip := strings.TrimSpace(line); validGitOID(tip) {
+			tips = append(tips, tip)
+		}
+	}
+	return presentCommitsAt(gitDir, sortedUniqueStrings(tips...))
+}
+
+// presentCommitsAt returns the IDs in ids that name a commit readable in
+// gitDir, with one cat-file call.
+func presentCommitsAt(gitDir string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{}, nil
+	}
+	out, err := gitInputAt(gitDir, []byte(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	present := make([]string, 0, len(ids))
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[1] == "commit" {
+			present = append(present, fields[0])
+		}
+	}
+	return present, nil
+}
+
 func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind, root, acceptedRoot string, budgets ReplicationBudgets, selectionID string) (ReplicationMeasurements, error) {
+	return measureQuarantinedSelectionUnderBudgetsWithAcceptedTips(quarantineGitDir, mainGitDir, kind, root, acceptedRoot, budgets, selectionID, nil)
+}
+
+// measureQuarantinedSelectionUnderBudgetsWithAcceptedTips is the
+// measurement entry point used by the transaction loop, which reads
+// the accepted tips once per transaction and passes them in. A nil
+// tips slice reads them here, for direct callers.
+func measureQuarantinedSelectionUnderBudgetsWithAcceptedTips(quarantineGitDir, mainGitDir, kind, root, acceptedRoot string, budgets ReplicationBudgets, selectionID string, acceptedTips []string) (ReplicationMeasurements, error) {
 	// Budgets are per selected ref. Objects shared with another selection count
-	// independently for both. Only objects reachable from this selection's
-	// previous accepted value are discounted; unrelated or unreferenced objects
-	// in the main object database cannot weaken a later budget check.
+	// independently for both. Objects reachable from this selection's
+	// previous accepted value are discounted, and so are objects already
+	// reachable from any accepted tip the clone holds (accepted remote
+	// refs, verified when accepted). Unrelated or unreferenced objects
+	// in the main object database cannot weaken a later budget check:
+	// only tips read here discount.
 	if objectType, err := gitTextAt(quarantineGitDir, "cat-file", "-t", root); err != nil || objectType != "commit" {
 		return ReplicationMeasurements{}, fmt.Errorf("selected root %s is not a commit", root)
 	}
@@ -832,10 +984,29 @@ func measureQuarantinedSelectionUnderBudgets(quarantineGitDir, mainGitDir, kind,
 			return measurements, replicationBudgetExceeded{err}
 		}
 	}
-	listed, err := gitTextAt(quarantineGitDir, "rev-list", "--objects", root)
+	if acceptedTips == nil {
+		var err error
+		if acceptedTips, err = acceptedTipsForMeasurement(mainGitDir, quarantineGitDir); err != nil {
+			return measurements, fmt.Errorf("enumerate accepted tips: %w", err)
+		}
+	}
+	// Enumerate only the objects this root adds over every accepted tip
+	// present in the quarantine (which borrows the main object store).
+	// rev-list --not leaves out what those tips' commits and trees reach,
+	// never more, so it can only count an object again, not skip a new
+	// one. The selection's own previous accepted value is still
+	// discounted in full, every object it reaches, as before.
+	input := root + "\n"
+	for _, tip := range acceptedTips {
+		if tip != root {
+			input += "^" + tip + "\n"
+		}
+	}
+	listedBytes, err := gitInputAt(quarantineGitDir, []byte(input), "rev-list", "--objects", "--stdin")
 	if err != nil {
 		return ReplicationMeasurements{}, fmt.Errorf("enumerate selected graph: %w", err)
 	}
+	listed := string(listedBytes)
 	objects := make([]string, 0)
 	seen := make(map[string]bool)
 	previouslyAccepted := make(map[string]bool)
@@ -1566,21 +1737,34 @@ func classifyReplicationMemoryDependencies(selection ReplicationSelection, quara
 }
 
 func revalidateReplicationMemoryObjectDependencies(selection ReplicationSelection, quarantineGitDir, acceptedGitDir string, acceptedEvents []StoredEvent, outcomes map[string]*ReplicationOutcome) {
-	available := make(map[string]bool)
-	for _, outcome := range outcomes {
-		if outcome.Status != replicationPromotable {
-			continue
+	// Listing every object the promotable selections reach re-walks each
+	// selection's whole history, so it is done only once a memory record
+	// actually names an object to look for.
+	var available map[string]bool
+	reachable := func() map[string]bool {
+		if available != nil {
+			return available
 		}
-		objects, err := reachableObjectIDsAt(quarantineGitDir, []string{outcome.request.OID})
-		if err != nil {
-			continue
+		if replicationMemoryAvailabilityHook != nil {
+			replicationMemoryAvailabilityHook()
 		}
-		for _, object := range objects {
-			available[object] = true
+		available = make(map[string]bool)
+		for _, outcome := range outcomes {
+			if outcome.Status != replicationPromotable {
+				continue
+			}
+			objects, err := reachableObjectIDsAt(quarantineGitDir, []string{outcome.request.OID})
+			if err != nil {
+				continue
+			}
+			for _, object := range objects {
+				available[object] = true
+			}
 		}
+		return available
 	}
 	isAvailable := func(object string) bool {
-		if available[object] {
+		if reachable()[object] {
 			return true
 		}
 		if validFullGitObjectID(object) {

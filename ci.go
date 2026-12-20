@@ -180,6 +180,7 @@ func cmdRun(args []string) error {
 		if len(args) != 1 {
 			return usageError("usage: hn run list")
 		}
+		defer releaseAttachmentsDuring()()
 		return cmdRunList()
 	case "show":
 		if len(args) != 2 {
@@ -419,10 +420,13 @@ func cmdRunLogs(query string) error {
 	if result.Event.Kind != "run.result" {
 		return fmt.Errorf("%s is not a run result", shortID(result.ID))
 	}
-	if err := loadStoredAttachmentsAt("", result.Commit, result); err != nil {
+	log, exists, err := result.Attachment("log.txt")
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return fmt.Errorf("result has no verified log")
 	}
-	log := result.Attachments["log.txt"]
 	fmt.Print(safeText(string(log)))
 	if len(log) > 0 && log[len(log)-1] != '\n' {
 		fmt.Println()
@@ -664,6 +668,10 @@ func extractCommit(commit string) (string, error) {
 	if len(archive) > maxArchiveSize {
 		return "", fmt.Errorf("run archive exceeds %d bytes", maxArchiveSize)
 	}
+	return extractArchive(archive)
+}
+
+func extractArchive(archive []byte) (string, error) {
 	root, err := hostfs.MkdirTemp("", "hn-run-")
 	if err != nil {
 		return "", err
@@ -688,6 +696,13 @@ func extractCommit(commit string) (string, error) {
 			return "", fmt.Errorf("unsafe archive path %q", header.Name)
 		}
 		target := filepath.Join(root, cleaned)
+		crosses, err := archivePathCrossesSymlink(root, cleaned)
+		if err != nil {
+			return "", err
+		}
+		if crosses {
+			return "", fmt.Errorf("unsafe archive path %q", header.Name)
+		}
 		switch header.Typeflag {
 		case tar.TypeXGlobalHeader, tar.TypeXHeader:
 			continue
@@ -714,10 +729,39 @@ func extractCommit(commit string) (string, error) {
 			if closeErr != nil {
 				return "", closeErr
 			}
+		case tar.TypeSymlink:
+			if err := hostfs.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return "", err
+			}
+			if err := hostfs.Symlink(header.Linkname, target); err != nil {
+				return "", err
+			}
 		default:
 			return "", fmt.Errorf("unsupported archive entry %q", header.Name)
 		}
 	}
 	succeeded = true
 	return root, nil
+}
+
+// archivePathCrossesSymlink reports whether any component of cleaned, the leaf
+// included, already exists under root as a symlink. Symlinks come from the
+// archive itself, so a later entry through one would write outside the run
+// directory; the link target is kept as git stores it and never followed here.
+func archivePathCrossesSymlink(root, cleaned string) (bool, error) {
+	current := root
+	for _, part := range strings.Split(cleaned, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
