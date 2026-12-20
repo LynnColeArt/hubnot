@@ -180,6 +180,7 @@ func cmdRun(args []string) error {
 		if len(args) != 1 {
 			return usageError("usage: hn run list")
 		}
+		defer releaseAttachmentsDuring()()
 		return cmdRunList()
 	case "show":
 		if len(args) != 2 {
@@ -419,10 +420,13 @@ func cmdRunLogs(query string) error {
 	if result.Event.Kind != "run.result" {
 		return fmt.Errorf("%s is not a run result", shortID(result.ID))
 	}
-	if err := loadStoredAttachmentsAt("", result.Commit, result); err != nil {
+	log, exists, err := result.Attachment("log.txt")
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return fmt.Errorf("result has no verified log")
 	}
-	log := result.Attachments["log.txt"]
 	fmt.Print(safeText(string(log)))
 	if len(log) > 0 && log[len(log)-1] != '\n' {
 		fmt.Println()

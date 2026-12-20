@@ -7,6 +7,11 @@ import (
 )
 
 func cmdProposal(args []string) error {
+	// List and status only report on the history; they do not need the bytes
+	// of every run log and audit pack in it.
+	if len(args) > 0 && (args[0] == "list" || args[0] == "status") {
+		defer releaseAttachmentsDuring()()
+	}
 	if len(args) > 0 && args[0] == "maintain" {
 		data, err := maintainProposal(args[1:])
 		if err != nil || data != nil {
