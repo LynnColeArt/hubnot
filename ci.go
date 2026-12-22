@@ -651,7 +651,9 @@ func (log *cappedLog) Write(data []byte) (int, error) {
 func (log *cappedLog) Bytes() []byte {
 	result := append([]byte(nil), log.buffer.Bytes()...)
 	if log.truncated {
-		result = append(result, []byte("\n[log truncated by Hubnot]\n")...)
+		// Readers refuse a log over the limit, so the notice has to fit in it.
+		notice := []byte("\n[log truncated by Hubnot]\n")
+		result = append(result[:min(len(result), log.limit-len(notice))], notice...)
 	}
 	return result
 }
