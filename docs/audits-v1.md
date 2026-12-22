@@ -135,6 +135,11 @@ history and not authority. Its exact declared object set contains:
 - The recorded policy commit, root and intermediate trees proving the policy
   path, and exact `.hn/policy.json` blob.
 - For a Git rule source, its commit and regular source-path proof trees/blob.
+- For each root or intermediate tree on those policy and source paths, the
+  regular `.gitattributes` and `.gitmodules` blobs that tree names. Git's fsck
+  refuses a pack that names one of these files without carrying it. Packs signed
+  before these blobs were included remain valid without them; an older `hn`
+  refuses a pack that carries them.
 - For a request or result, the exact target commit and its complete snapshot tree.
 
 Commit parents are intentionally not traversed. Gitlinks remain tree metadata;
