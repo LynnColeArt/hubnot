@@ -394,7 +394,7 @@ func TestAuditPackRejectsUnexpectedObjectsCorruptionAndMissingMembers(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	objects, err := auditDependencyObjectIDsAt("", auth.Event)
+	objects, err := auditDependencyObjectIDsAt("", auth.Event, true)
 	if err != nil {
 		t.Fatal(err)
 	}

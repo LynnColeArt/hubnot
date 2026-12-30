@@ -312,7 +312,7 @@ func auditPackObjectIDsAndSizes(pack []byte, oidLength int, sizes map[string]int
 }
 
 func auditAttachments(e Event, log []byte) (map[string][]byte, error) {
-	objects, err := auditDependencyObjectIDsAt("", e)
+	objects, err := auditDependencyObjectIDsAt("", e, true)
 	if err != nil {
 		return nil, err
 	}
@@ -720,15 +720,38 @@ func selectAuditWorkflow(revision string, events []StoredEvent) (*workflowSelect
 // auditDependencyObjectIDsAt retains the target snapshot, policy path proofs,
 // and source path proofs. Commit parents are deliberately not traversed. Their
 // absence cannot authorize work; current ancestry is checked in the local anchor.
-func auditDependencyObjectIDsAt(gitdir string, e Event) ([]string, error) {
+//
+// Git's fsck refuses a pack whose tree names a .gitattributes or .gitmodules
+// blob the pack does not carry, so withMeta adds those blobs for each tree on a
+// path. Packs signed before that carry the same closure without them.
+func auditDependencyObjectIDsAt(gitdir string, e Event, withMeta bool) ([]string, error) {
 	f := e.Audit
 	objects := []string{}
+	addMeta := func(tree string) error {
+		if !withMeta {
+			return nil
+		}
+		listed, err := gitTextAt(gitdir, "ls-tree", tree, "--", ".gitattributes", ".gitmodules")
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(listed, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && (fields[0] == "100644" || fields[0] == "100755") {
+				objects = append(objects, fields[2])
+			}
+		}
+		return nil
+	}
 	addPath := func(commit, path string) error {
 		tree, err := gitTextAt(gitdir, "rev-parse", "--verify", commit+"^{tree}")
 		if err != nil {
 			return err
 		}
 		objects = append(objects, commit, tree)
+		if err := addMeta(tree); err != nil {
+			return err
+		}
 		parts := strings.Split(path, "/")
 		for index := range parts {
 			selected := strings.Join(parts[:index+1], "/")
@@ -747,6 +770,11 @@ func auditDependencyObjectIDsAt(gitdir string, e Event) ([]string, error) {
 				return fmt.Errorf("audit dependency parent must be a tree")
 			}
 			objects = append(objects, fields[2])
+			if index < len(parts)-1 {
+				if err := addMeta(fields[2]); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	}
@@ -782,17 +810,19 @@ func validateAuditPackBinding(gitdir string, e Event, pack []byte) error {
 	if err != nil {
 		return err
 	}
-	expected, err := auditDependencyObjectIDsAt(gitdir, e)
-	if err != nil {
-		return err
-	}
 	if err := validateAuditObjectShapesAt(gitdir, actual); err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(actual, expected) {
-		return fmt.Errorf("audit dependency pack differs from exact signed snapshot/path closure")
+	for _, withMeta := range []bool{true, false} {
+		expected, err := auditDependencyObjectIDsAt(gitdir, e, withMeta)
+		if err != nil {
+			return err
+		}
+		if reflect.DeepEqual(actual, expected) {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("audit dependency pack differs from exact signed snapshot/path closure")
 }
 
 // RecordAuditResult is the only audit result writer. The caller supplies an
