@@ -330,13 +330,50 @@ func TestIssueReadAttachments(t *testing.T) {
 					assertIssueReadError(t, "invalid_history")
 					return
 				}
+				// The list and status commands collect events with their verified
+				// attachment bytes released; the issue reader keeps them. Both
+				// must name the same events and yield the same attachment bytes.
 				want, err := collectEvents()
 				if err != nil {
 					t.Fatal(err)
 				}
 				got, _, err := collectIssueEvents()
-				if err != nil || !eventsEqualModuloAttachments(got, want) {
+				if err != nil {
 					t.Fatalf("attachment mismatch: %v", err)
+				}
+				if len(got) != len(want) {
+					t.Fatalf("attachment mismatch: %d events, want %d", len(got), len(want))
+				}
+				for i := range want {
+					if got[i].ID != want[i].ID || got[i].Commit != want[i].Commit || !reflect.DeepEqual(got[i].Event, want[i].Event) {
+						t.Fatalf("attachment mismatch at event %d", i)
+					}
+				}
+				releaseAttachmentsForTest(t)
+				released, err := collectEvents()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(released) != len(want) {
+					t.Fatalf("released collection: %d events, want %d", len(released), len(want))
+				}
+				for i := range want {
+					if released[i].ID != want[i].ID || released[i].Commit != want[i].Commit || !reflect.DeepEqual(released[i].Event, want[i].Event) {
+						t.Fatalf("released attachment mismatch at event %d", i)
+					}
+					// The non-released collection holds no attachment bytes
+					// either; both sides must report the same verified sizes
+					// and yield the same bytes through Attachment.
+					if !reflect.DeepEqual(released[i].AttachmentSizes(), got[i].AttachmentSizes()) {
+						t.Fatalf("released attachment sizes mismatch at event %d: %v vs %v", i, released[i].AttachmentSizes(), got[i].AttachmentSizes())
+					}
+					for name := range got[i].AttachmentSizes() {
+						a, okA, errA := got[i].Attachment(name)
+						b, okB, errB := released[i].Attachment(name)
+						if errA != nil || errB != nil || !okA || !okB || !bytes.Equal(a, b) {
+							t.Fatalf("attachment %s mismatch at event %d: %v %v", name, i, errA, errB)
+						}
+					}
 				}
 			})
 		})

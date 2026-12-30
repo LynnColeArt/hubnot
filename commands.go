@@ -59,6 +59,11 @@ func cmdIdentity(args []string) error {
 }
 
 func cmdSync(args []string) error {
+	// Replication verifies every run log and audit pack of every history,
+	// in the quarantine and in the accepted refs, and needs the verdict
+	// only. A reader that wants the bytes reads them again through
+	// Attachment.
+	defer releaseAttachmentsDuring()()
 	remote := "origin"
 	remoteSet := false
 	recoverShallow := false

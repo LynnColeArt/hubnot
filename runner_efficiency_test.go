@@ -25,6 +25,15 @@ type efficiencyFixture struct {
 
 func newEfficiencyFixture(t *testing.T, governed bool) *efficiencyFixture {
 	t.Helper()
+	return newEfficiencyFixtureWithStep(t, governed, func(marker string) PipelineStep {
+		return PipelineStep{Name: "Observe backend", Command: "sh", Args: []string{"-c", `printf 'executed\n' >> "$1"`, "hn-test", marker}}
+	})
+}
+
+// newEfficiencyFixtureWithStep is newEfficiencyFixture with the single pipeline
+// step built from the fixture's marker file by step.
+func newEfficiencyFixtureWithStep(t *testing.T, governed bool, step func(marker string) PipelineStep) *efficiencyFixture {
+	t.Helper()
 	f := &efficiencyFixture{t: t, root: inReplicationTestRepository(t)}
 	var err error
 	f.worker, f.keyPath, err = createIdentity("Automatic worker")
@@ -41,7 +50,7 @@ func newEfficiencyFixture(t *testing.T, governed bool) *efficiencyFixture {
 	if err := os.WriteFile(f.marker, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	pipeline := PipelineDefinition{Version: pipelineVersion, Steps: []PipelineStep{{Name: "Observe backend", Command: "sh", Args: []string{"-c", `printf 'executed\n' >> "$1"`, "hn-test", f.marker}}}}
+	pipeline := PipelineDefinition{Version: pipelineVersion, Steps: []PipelineStep{step(f.marker)}}
 	raw, err := json.Marshal(pipeline)
 	if err != nil {
 		t.Fatal(err)

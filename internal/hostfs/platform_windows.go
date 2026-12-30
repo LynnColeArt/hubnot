@@ -217,6 +217,7 @@ func privateHandle(h syscall.Handle) bool {
 	}
 	return own
 }
+func Symlink(oldname, newname string) error { return os.Symlink(oldname, newname) }
 func Mkdir(path string, mode os.FileMode) error {
 	if mode&0077 != 0 {
 		return os.Mkdir(path, mode)

@@ -242,6 +242,24 @@ Deep native qualification before a later release remains
 [#38](https://github.com/LynnColeArt/hubnot/issues/38); bounded source checks do
 not certify published binaries or Mac runtime behavior.
 
+## Measured-run lock (unreleased source)
+
+```sh
+hn runner once --accept-pipeline proof --accept-actor FULL_REQUESTER_ACTOR \
+  --run-lock /path/to/runners.lock --run-hold /path/to/measure.lock
+```
+
+`--run-lock` holds an exclusive lock on the named file from an accepted
+request's first step until its result is recorded locally, then releases it
+before the sync that publishes the result. A runner waiting for that lock stops
+when its context ends, so `runner watch` still stops on SIGINT or SIGTERM.
+
+`--run-hold` requires `--run-lock`. Once the run lock is taken, a hold file
+whose lock another process holds leaves the request pending: no pipeline runs,
+no result is recorded, and the runner prints `Runner held request` with the
+hold path. A missing hold file counts as free. A hold file that cannot be opened
+stops the request with an error, and any other probe failure counts as held.
+
 ## Attestation limits
 
 A valid signature proves attribution and integrity. It does not prove that the

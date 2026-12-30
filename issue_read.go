@@ -317,7 +317,9 @@ func issueReadStoredEvents(commits []string, limits issueReadLimits) (result []S
 			}
 			// The digest is verified here; the bytes are not retained so issue
 			// reads stay O(payload) rather than O(all CI logs). Commands that
-			// display logs load them on demand.
+			// display logs load them on demand. Record the verified size so
+			// AttachmentSizes and Attachment agree with other readers.
+			stored.released = &releasedAttachments{gitDir: "", sizes: map[string]int64{"log.txt": int64(len(log))}}
 		}
 		events = append(events, stored)
 	}
