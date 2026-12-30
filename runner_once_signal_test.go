@@ -121,7 +121,7 @@ func TestRunnerOnceStopSignalDuringPublicationKeepsTheResult(t *testing.T) {
 	cli, worker, requester, remote := newGateRunner(t, "#!/bin/sh\n: > '"+ran+"'\n")
 	// Only the push after the gate ran is held, then refused.
 	hook := "#!/bin/sh\n[ -e '" + ran + "' ] || exit 0\n: > '" + publishing + "'\n" +
-		"n=0\nwhile [ ! -e '" + release + "' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done\nexit 1\n"
+		"n=0\nwhile [ ! -e '" + release + "' ] && [ $n -lt 300 ]; do /bin/sleep 0.1; n=$((n+1)); done\nexit 1\n"
 	betaContributionWrite(t, filepath.Join(remote, "hooks/pre-receive"), []byte(hook), 0o700)
 	command := exec.Command(cli.binary, "runner", "once", "--accept-pipeline", "proof",
 		"--accept-actor", requester, "--backend", "host", "--allow-unsafe-host-execution")
