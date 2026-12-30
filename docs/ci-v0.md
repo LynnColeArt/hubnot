@@ -134,8 +134,9 @@ of a particular proposal while the runner independently chooses whether to
 honor requests from that actor.
 
 `runner once` handles at most one request and publishes its result. `runner
-watch` repeats this process, waits when no work is available, survives transient
-sync errors, and cancels active execution on SIGINT or SIGTERM.
+watch` repeats this process, waits when no work is available, and survives
+transient sync errors. Both cancel active execution on SIGINT or SIGTERM; a
+canceled execution records no result, and `runner once` then exits nonzero.
 
 Runner-owned status/error messages include UTC RFC3339 timestamps. Each sync
 prints a start message before its potentially slow work, then completion or
