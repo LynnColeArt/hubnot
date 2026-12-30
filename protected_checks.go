@@ -168,13 +168,18 @@ func (b *limitedPolicyBuffer) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
+// policyGitTimeout bounds one read-only policy Git command. These run in client
+// commands, where a base..head diff-tree over a long range on a loaded machine
+// can take minutes.
+var policyGitTimeout = 10 * time.Minute
+
 func boundedPolicyGitOutput(gitDir string, limit int, arguments ...string) ([]byte, error) {
 	args := []string{"--no-replace-objects"}
 	if gitDir != "" {
 		args = append(args, "--git-dir="+gitDir)
 	}
 	args = append(args, arguments...)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), policyGitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = os.Environ()
